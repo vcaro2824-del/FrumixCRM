@@ -57,6 +57,12 @@ CLASSIFICATIONS = [
     "Merma",
 ]
 
+COLD_ROOMS = [
+    "Cámara Fría #1 (0°C - 2°C)",
+    "Cámara Fría #2 (0°C - 4°C)",
+    "Cámara Fría #3 (-1°C - 1°C)",
+]
+
 
 def date_to_week(date_str: str) -> str:
     try:
@@ -100,8 +106,6 @@ def default_data() -> dict:
         }
     )
 
-    # Sin calibres preasignados por el sistema: cada fruta indica si lleva calibre o no
-    # y su condición (Detalle, Premium, Merma, Estándar / B2B), además de su cámara de frío.
     lots = [
         {
             "code": "LOT-2026-01",
@@ -293,12 +297,22 @@ def default_data() -> dict:
         }
     ]
 
+    returns_log = [
+        {
+            "Fecha": "2026-12-05",
+            "Pedido": "PED-2026-101",
+            "Cajas": 2,
+            "Área Responsable": "Almacén / Saneo Previo",
+            "Chofer": "Exonerado",
+        }
+    ]
+
     audit = [
         {
             "Hora": "2026-12-06 08:30",
             "Usuario": "Sistema Frumix",
             "Acción": "Inicio",
-            "Detalle": "Sistema FRUMIX C.A. cargado con Ventas, Despacho/Cámaras de Frío y Contabilidad (Libro Diario, Conciliaciones Bancarias y Caja Chica).",
+            "Detalle": "Sistema FRUMIX C.A. cargado con edición completa en todos los módulos.",
         }
     ]
 
@@ -311,6 +325,7 @@ def default_data() -> dict:
         "accounting": accounting,
         "petty_cash": petty_cash,
         "bank_reconciliations": bank_reconciliations,
+        "returns_log": returns_log,
         "audit": audit,
     }
 
@@ -325,6 +340,7 @@ def save_persistent_data():
         "accounting": st.session_state.accounting,
         "petty_cash": st.session_state.petty_cash,
         "bank_reconciliations": st.session_state.bank_reconciliations,
+        "returns_log": st.session_state.returns_log,
         "audit": st.session_state.audit,
     }
     with open(DATA_FILE, "w", encoding="utf-8") as f:
@@ -426,31 +442,6 @@ def build_weekly_summary(orders: list) -> list:
         item = grouped[w]
         item["Monto Total ($)"] = f"${item['Monto Total ($)']:,.2f}"
         rows.append(item)
-    return rows
-
-
-def build_client_flow_summary(clients: list, orders: list, selected_period_mode: str, selected_value: str) -> list:
-    rows = []
-    for c in clients:
-        cname = c["name"]
-        c_orders = [o for o in orders if o.get("client") == cname]
-        weekly_count = sum(1 for o in c_orders if date_to_week(o.get("date", "")) == selected_value) if selected_period_mode == "Semana" else sum(1 for o in c_orders if date_to_week(o.get("date", "")) == date_to_week(datetime.now().strftime("%Y-%m-%d")))
-        monthly_count = sum(1 for o in c_orders if date_to_month(o.get("date", "")) == selected_value) if selected_period_mode == "Mes" else sum(1 for o in c_orders if date_to_month(o.get("date", "")) == date_to_month(datetime.now().strftime("%Y-%m-%d")))
-        total_boxes = sum(int(o.get("boxes", 0)) for o in c_orders)
-        total_amount = sum(float(o.get("total", 0.0)) for o in c_orders)
-        last_date = max((o.get("date", "-") for o in c_orders), default="-")
-
-        rows.append({
-            "Cliente": cname,
-            "Segmento": c.get("channel", "Cuenta Clave B2B"),
-            "Pedidos en la Semana": weekly_count,
-            "Pedidos en el Mes": monthly_count,
-            "Pedidos Históricos": len(c_orders),
-            "Cajas Acumuladas": total_boxes,
-            "Monto Comprado ($)": f"${total_amount:,.2f}",
-            "Saldo Pendiente ($)": f"${float(c.get('balance', 0.0)):,.2f}",
-            "Último Pedido": last_date,
-        })
     return rows
 
 
@@ -580,7 +571,9 @@ with top_col2:
         st.session_state.auth_user = None
         st.rerun()
 
-petty_balance = round(sum(float(x.get("Monto ($)", 0.0)) for x in st.session_state.petty_cash), 2)
+petty_balance = round(
+    sum(float(x.get("Monto ($)", 0.0)) for x in st.session_state.petty_cash), 2
+)
 
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "Tablero",
@@ -592,9 +585,9 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
 ])
 
 with tab1:
-    total_sales = sum(o["total"] for o in st.session_state.orders)
-    total_boxes = sum(l["boxes"] for l in st.session_state.lots)
-    total_ar = sum(c["balance"] for c in st.session_state.clients)
+    total_sales = sum(float(o.get("total", 0.0)) for o in st.session_state.orders)
+    total_boxes = sum(int(l.get("boxes", 0)) for l in st.session_state.lots)
+    total_ar = sum(float(c.get("balance", 0.0)) for c in st.session_state.clients)
     dispatched_count = sum(
         1 for o in st.session_state.orders if o.get("despacho_estado") == "Despachado"
     )
@@ -774,7 +767,7 @@ with tab2:
                     "classification": cot_class,
                     "has_caliber": cot_has_cal,
                     "caliber_text": cot_cal_val.strip() if cot_has_cal else "",
-                    "cold_room": chosen_lot.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"),
+                    "cold_room": chosen_lot.get("cold_room", COLD_ROOMS[0]),
                     "boxes": cot_qty,
                     "total": sub_val,
                     "saneo": False,
@@ -803,8 +796,16 @@ with tab2:
 
     st.markdown("---")
     st.subheader("Flujo y Frecuencia de Pedidos por Cliente (Semanal y Mensual)")
-    available_weeks = sorted({date_to_week(o.get("date", "")) for o in st.session_state.orders} | {date_to_week(datetime.now().strftime("%Y-%m-%d"))}, reverse=True)
-    available_months = sorted({date_to_month(o.get("date", "")) for o in st.session_state.orders} | {date_to_month(datetime.now().strftime("%Y-%m-%d"))}, reverse=True)
+    available_weeks = sorted(
+        {date_to_week(o.get("date", "")) for o in st.session_state.orders}
+        | {date_to_week(datetime.now().strftime("%Y-%m-%d"))},
+        reverse=True,
+    )
+    available_months = sorted(
+        {date_to_month(o.get("date", "")) for o in st.session_state.orders}
+        | {date_to_month(datetime.now().strftime("%Y-%m-%d"))},
+        reverse=True,
+    )
 
     f_col_a, f_col_b = st.columns(2)
     with f_col_a:
@@ -834,39 +835,72 @@ with tab2:
         })
     st.table(client_flow_rows)
 
+    st.markdown("---")
+    st.subheader("Editar Cliente o Agregar Cliente Nuevo")
+    cli_edit_idx = st.selectbox(
+        "Seleccionar Cliente a Editar",
+        range(len(st.session_state.clients)),
+        format_func=lambda i: f"{st.session_state.clients[i]['name']} (Saldo: ${float(st.session_state.clients[i].get('balance', 0.0)):,.2f})",
+        key="cli_edit_sel",
+    )
+    target_cli = st.session_state.clients[cli_edit_idx]
+    ce1, ce2, ce3 = st.columns(3)
+    with ce1:
+        ed_cli_name = st.text_input("Nombre Cliente", value=target_cli["name"], key="ed_cli_name")
+    with ce2:
+        ed_cli_chan = st.text_input("Segmento", value=target_cli.get("channel", "Cuenta Clave B2B"), key="ed_cli_chan")
+    with ce3:
+        ed_cli_bal = st.number_input("Saldo Pendiente ($)", value=float(target_cli.get("balance", 0.0)), step=10.0, key="ed_cli_bal")
+    if st.button("Guardar Cambios del Cliente"):
+        target_cli["name"] = ed_cli_name.strip() or target_cli["name"]
+        target_cli["channel"] = ed_cli_chan.strip() or "Cuenta Clave B2B"
+        target_cli["balance"] = round(float(ed_cli_bal), 2)
+        add_audit("Edición Cliente", f"Actualizado {target_cli['name']} (Saldo: ${target_cli['balance']:,.2f}).")
+        st.success("Cliente actualizado.")
+        st.rerun()
+
+    with st.expander("Agregar Nuevo Cliente"):
+        nc1, nc2, nc3 = st.columns(3)
+        with nc1:
+            new_cli_name = st.text_input("Nombre del Nuevo Cliente", key="new_cli_name")
+        with nc2:
+            new_cli_chan = st.text_input("Segmento", value="Cuenta Clave B2B", key="new_cli_chan")
+        with nc3:
+            new_cli_bal = st.number_input("Saldo Inicial ($)", value=0.0, step=10.0, key="new_cli_bal")
+        if st.button("Agregar Cliente"):
+            if new_cli_name.strip():
+                st.session_state.clients.append({
+                    "name": new_cli_name.strip(),
+                    "channel": new_cli_chan.strip() or "Cuenta Clave B2B",
+                    "balance": round(float(new_cli_bal), 2),
+                })
+                add_audit("Nuevo Cliente", f"Agregado cliente {new_cli_name.strip()}.")
+                st.success("Cliente agregado.")
+                st.rerun()
+
 with tab3:
-    st.subheader("Cámaras de Frío y Configuración de Fruta (Condición y Calibre Manual)")
+    st.subheader("Cámaras de Frío y Edición Completa de Fruta (Condición, Calibre, Stock y Precios)")
     cfg_idx = st.selectbox(
-        "Seleccionar Fruta para Configurar",
+        "Seleccionar Fruta para Editar",
         range(len(st.session_state.lots)),
-        format_func=lambda i: f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', 'Cámara Fría #1')} | Condición: {st.session_state.lots[i].get('classification', 'Estándar / B2B')} | {format_caliber_display(bool(st.session_state.lots[i].get('has_caliber', False)), st.session_state.lots[i].get('caliber_text', ''))}",
+        format_func=lambda i: f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', COLD_ROOMS[0])} | Condición: {st.session_state.lots[i].get('classification', 'Estándar / B2B')} | {format_caliber_display(bool(st.session_state.lots[i].get('has_caliber', False)), st.session_state.lots[i].get('caliber_text', ''))}",
         key="cfg_fruit_sel",
     )
     cfg_lot = st.session_state.lots[cfg_idx]
 
-    cfg_c1, cfg_c2, cfg_c3, cfg_c4 = st.columns(4)
-    with cfg_c1:
+    cfg_a1, cfg_a2, cfg_a3, cfg_a4 = st.columns(4)
+    with cfg_a1:
+        ed_product = st.text_input("Nombre de la Fruta", value=cfg_lot["product"], key="ed_product")
+    with cfg_a2:
         new_cold_room = st.selectbox(
             "Cámara de Frío",
-            [
-                "Cámara Fría #1 (0°C - 2°C)",
-                "Cámara Fría #2 (0°C - 4°C)",
-                "Cámara Fría #3 (-1°C - 1°C)",
-            ],
-            index=[
-                "Cámara Fría #1 (0°C - 2°C)",
-                "Cámara Fría #2 (0°C - 4°C)",
-                "Cámara Fría #3 (-1°C - 1°C)",
-            ].index(cfg_lot.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"))
-            if cfg_lot.get("cold_room", "Cámara Fría #1 (0°C - 2°C)") in [
-                "Cámara Fría #1 (0°C - 2°C)",
-                "Cámara Fría #2 (0°C - 4°C)",
-                "Cámara Fría #3 (-1°C - 1°C)",
-            ]
+            COLD_ROOMS,
+            index=COLD_ROOMS.index(cfg_lot.get("cold_room", COLD_ROOMS[0]))
+            if cfg_lot.get("cold_room", COLD_ROOMS[0]) in COLD_ROOMS
             else 0,
             key="cfg_cold_room",
         )
-    with cfg_c2:
+    with cfg_a3:
         new_class = st.selectbox(
             "Condición de la Fruta",
             CLASSIFICATIONS,
@@ -875,13 +909,15 @@ with tab3:
             else 0,
             key="cfg_class",
         )
-    with cfg_c3:
+    with cfg_a4:
         new_has_cal = st.checkbox(
             "¿Esta fruta lleva calibre?",
             value=bool(cfg_lot.get("has_caliber", False)),
             key="cfg_has_cal",
         )
-    with cfg_c4:
+
+    cfg_b1, cfg_b2, cfg_b3, cfg_b4, cfg_b5 = st.columns(5)
+    with cfg_b1:
         new_cal_text = st.text_input(
             "Calibre a asignar",
             value=cfg_lot.get("caliber_text", ""),
@@ -889,18 +925,72 @@ with tab3:
             placeholder="Escribe el calibre aquí",
             key="cfg_cal_text",
         )
+    with cfg_b2:
+        ed_boxes = st.number_input("Cajas en Cámara", min_value=0, value=int(cfg_lot.get("boxes", 0)), key="ed_boxes")
+    with cfg_b3:
+        ed_kg = st.number_input("Kg por Caja", min_value=0.1, value=float(cfg_lot.get("kg_per_box", 18.0)), step=0.5, key="ed_kg")
+    with cfg_b4:
+        ed_cost = st.number_input("Costo Caja ($)", min_value=0.0, value=float(cfg_lot.get("cost", 0.0)), step=0.5, key="ed_cost")
+    with cfg_b5:
+        ed_price = st.number_input("Precio Base Caja ($)", min_value=0.01, value=float(cfg_lot.get("price", 1.0)), step=0.5, key="ed_price")
 
-    if st.button("Guardar Cámara y Configuración de la Fruta"):
+    if st.button("Guardar Cambios de la Fruta / Cámara"):
+        cfg_lot["product"] = ed_product.strip() or cfg_lot["product"]
         cfg_lot["cold_room"] = new_cold_room
         cfg_lot["classification"] = new_class
         cfg_lot["has_caliber"] = new_has_cal
         cfg_lot["caliber_text"] = new_cal_text.strip() if new_has_cal else ""
+        cfg_lot["boxes"] = int(ed_boxes)
+        cfg_lot["kg_per_box"] = float(ed_kg)
+        cfg_lot["cost"] = float(ed_cost)
+        cfg_lot["price"] = float(ed_price)
         add_audit(
-            "Cámaras y Fruta",
-            f"{cfg_lot['product']} -> {new_cold_room} | Condición: {new_class} | {format_caliber_display(new_has_cal, new_cal_text)}.",
+            "Edición Fruta / Cámara",
+            f"{cfg_lot['product']} -> {new_cold_room} | Condición: {new_class} | {format_caliber_display(new_has_cal, new_cal_text)} | Cajas: {int(ed_boxes)} | Precio: ${float(ed_price):,.2f}.",
         )
-        st.success("Cámara de frío y configuración de la fruta guardadas.")
+        st.success("Cambios de la fruta y cámara guardados.")
         st.rerun()
+
+    with st.expander("Agregar Nueva Fruta a Cámara de Frío"):
+        nf1, nf2, nf3 = st.columns(3)
+        with nf1:
+            new_fr_name = st.text_input("Nombre de la Fruta", key="new_fr_name")
+        with nf2:
+            new_fr_room = st.selectbox("Cámara de Frío", COLD_ROOMS, key="new_fr_room")
+        with nf3:
+            new_fr_class = st.selectbox("Condición Inicial", CLASSIFICATIONS, key="new_fr_class")
+        nf4, nf5, nf6 = st.columns(3)
+        with nf4:
+            new_fr_has_cal = st.checkbox("Lleva calibre", value=False, key="new_fr_has_cal")
+        with nf5:
+            new_fr_cal = st.text_input("Calibre (si aplica)", disabled=not new_fr_has_cal, key="new_fr_cal")
+        with nf6:
+            new_fr_boxes = st.number_input("Cajas Iniciales", min_value=0, value=50, key="new_fr_boxes")
+        nf7, nf8, nf9 = st.columns(3)
+        with nf7:
+            new_fr_kg = st.number_input("Kg por Caja", min_value=0.1, value=18.0, step=0.5, key="new_fr_kg")
+        with nf8:
+            new_fr_cost = st.number_input("Costo ($)", min_value=0.0, value=20.0, step=0.5, key="new_fr_cost")
+        with nf9:
+            new_fr_price = st.number_input("Precio Base ($)", min_value=0.01, value=30.0, step=0.5, key="new_fr_price")
+        if st.button("Guardar Nueva Fruta"):
+            if new_fr_name.strip():
+                st.session_state.lots.append({
+                    "code": f"LOT-2026-{10 + len(st.session_state.lots)}",
+                    "date": datetime.now().strftime("%Y-%m-%d"),
+                    "cold_room": new_fr_room,
+                    "product": new_fr_name.strip(),
+                    "classification": new_fr_class,
+                    "has_caliber": new_fr_has_cal,
+                    "caliber_text": new_fr_cal.strip() if new_fr_has_cal else "",
+                    "kg_per_box": float(new_fr_kg),
+                    "boxes": int(new_fr_boxes),
+                    "cost": float(new_fr_cost),
+                    "price": float(new_fr_price),
+                })
+                add_audit("Nueva Fruta", f"Agregada {new_fr_name.strip()} en {new_fr_room}.")
+                st.success("Fruta agregada.")
+                st.rerun()
 
     st.markdown("---")
     st.subheader("Anotación de Nuevo Pedido (Con Fecha, Condición, Calibre Manual y Stock en Cámara de Frío)")
@@ -916,7 +1006,7 @@ with tab3:
         "Fruta Disponible en Cámara de Frío",
         range(len(st.session_state.lots)),
         format_func=lambda i: (
-            f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', 'Cámara Fría #1')} | Condición:"
+            f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', COLD_ROOMS[0])} | Condición:"
             f" {st.session_state.lots[i].get('classification', 'Estándar / B2B')} |"
             f" {format_caliber_display(bool(st.session_state.lots[i].get('has_caliber', False)), st.session_state.lots[i].get('caliber_text', ''))}"
             f" — Disp: {st.session_state.lots[i]['boxes']} cajas"
@@ -977,7 +1067,7 @@ with tab3:
                     "classification": p_class,
                     "has_caliber": p_has_cal,
                     "caliber_text": p_cal_text.strip() if p_has_cal else "",
-                    "cold_room": l.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"),
+                    "cold_room": l.get("cold_room", COLD_ROOMS[0]),
                     "boxes": p_qty,
                     "total": tot,
                     "saneo": False,
@@ -1003,6 +1093,69 @@ with tab3:
             st.success("Pedido anotado y guardado.")
             st.rerun()
 
+    st.markdown("---")
+    st.subheader("Editar o Eliminar Cualquier Pedido Anotado")
+    if st.session_state.orders:
+        o_edit_idx = st.selectbox(
+            "Seleccionar Pedido a Editar / Eliminar",
+            range(len(st.session_state.orders)),
+            format_func=lambda i: f"{st.session_state.orders[i]['num']} | {st.session_state.orders[i].get('date', '-')} | {st.session_state.orders[i]['client']} ({st.session_state.orders[i]['boxes']} cajas - ${float(st.session_state.orders[i].get('total', 0.0)):,.2f})",
+            key="ord_edit_sel",
+        )
+        t_ord = st.session_state.orders[o_edit_idx]
+        oe1, oe2, oe3, oe4 = st.columns(4)
+        with oe1:
+            ed_ord_date = st.text_input("Fecha (YYYY-MM-DD)", value=t_ord.get("date", datetime.now().strftime("%Y-%m-%d")), key="ed_ord_date")
+        with oe2:
+            ed_ord_cli = st.selectbox(
+                "Cliente",
+                [c["name"] for c in st.session_state.clients],
+                index=[c["name"] for c in st.session_state.clients].index(t_ord["client"])
+                if t_ord["client"] in [c["name"] for c in st.session_state.clients]
+                else 0,
+                key="ed_ord_cli",
+            )
+        with oe3:
+            ed_ord_boxes = st.number_input("Cajas", min_value=1, value=int(t_ord.get("boxes", 1)), key="ed_ord_boxes")
+        with oe4:
+            ed_ord_total = st.number_input("Monto Total ($)", min_value=0.0, value=float(t_ord.get("total", 0.0)), step=10.0, key="ed_ord_total")
+
+        oe5, oe6, oe7 = st.columns(3)
+        with oe5:
+            ed_ord_class = st.selectbox(
+                "Condición",
+                CLASSIFICATIONS,
+                index=CLASSIFICATIONS.index(t_ord.get("classification", "Estándar / B2B"))
+                if t_ord.get("classification", "Estándar / B2B") in CLASSIFICATIONS
+                else 0,
+                key="ed_ord_class",
+            )
+        with oe6:
+            ed_ord_has_cal = st.checkbox("Lleva calibre", value=bool(t_ord.get("has_caliber", False)), key="ed_ord_has_cal")
+        with oe7:
+            ed_ord_cal_txt = st.text_input("Calibre (si aplica)", value=t_ord.get("caliber_text", ""), disabled=not ed_ord_has_cal, key="ed_ord_cal_txt")
+
+        b_save_o, b_del_o = st.columns(2)
+        with b_save_o:
+            if st.button("Guardar Cambios del Pedido"):
+                t_ord["date"] = ed_ord_date.strip() or t_ord.get("date", datetime.now().strftime("%Y-%m-%d"))
+                t_ord["client"] = ed_ord_cli
+                t_ord["boxes"] = int(ed_ord_boxes)
+                t_ord["total"] = round(float(ed_ord_total), 2)
+                t_ord["classification"] = ed_ord_class
+                t_ord["has_caliber"] = ed_ord_has_cal
+                t_ord["caliber_text"] = ed_ord_cal_txt.strip() if ed_ord_has_cal else ""
+                add_audit("Edición Pedido", f"Editado {t_ord['num']} ({t_ord['date']}, {t_ord['client']}, {t_ord['boxes']} cajas, ${t_ord['total']:,.2f}).")
+                st.success("Pedido editado y guardado.")
+                st.rerun()
+        with b_del_o:
+            if st.button("Eliminar Pedido Seleccionado"):
+                removed_num = t_ord["num"]
+                st.session_state.orders.pop(o_edit_idx)
+                add_audit("Eliminar Pedido", f"Eliminado pedido {removed_num} por corrección.")
+                st.success("Pedido eliminado.")
+                st.rerun()
+
     st.subheader("Detalle de Pedidos Anotados")
     st.table([
         {
@@ -1011,11 +1164,11 @@ with tab3:
             "Semana": date_to_week(o.get("date", "")),
             "Cliente": o["client"],
             "Fruta": o["product"],
-            "Cámara": o.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"),
+            "Cámara": o.get("cold_room", COLD_ROOMS[0]),
             "Condición": o.get("classification", "Estándar / B2B"),
             "Calibre": format_caliber_display(bool(o.get("has_caliber", False)), o.get("caliber_text", "")),
             "Cajas": o["boxes"],
-            "Total ($)": f"${o['total']:,.2f}",
+            "Total ($)": f"${float(o.get('total', 0.0)):,.2f}",
             "Despacho": o.get("despacho_estado", "En Preparación"),
         }
         for o in st.session_state.orders
@@ -1024,21 +1177,21 @@ with tab3:
     st.subheader("Inventario en Cámaras de Frío (FIFO)")
     st.table([
         {
-            "Cámara de Frío": l.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"),
+            "Cámara de Frío": l.get("cold_room", COLD_ROOMS[0]),
             "Fruta": l["product"],
             "Condición": l.get("classification", "Estándar / B2B"),
             "Calibre": format_caliber_display(bool(l.get("has_caliber", False)), l.get("caliber_text", "")),
             "Kg / Caja": l.get("kg_per_box", 18.0),
             "Disponible": l["boxes"],
-            "Tarifa ($)": f"${l['price']:,.2f}",
+            "Tarifa ($)": f"${float(l.get('price', 0.0)):,.2f}",
         }
         for l in st.session_state.lots
     ])
 
 with tab4:
-    st.subheader("Área de Despacho — Control de Cámaras de Frío, Salida y Ruta")
+    st.subheader("Área de Despacho — Control y Edición de Cámaras de Frío, Salida y Ruta")
     order_labels = [
-        f"{o['num']} | {o.get('date', '-')} | {o['client']} | {o['product']} ({o.get('cold_room', 'Cámara Fría #1')} | {o.get('classification', 'Estándar / B2B')} - {format_caliber_display(bool(o.get('has_caliber', False)), o.get('caliber_text', ''))}) — {o.get('despacho_estado', 'En Preparación')}"
+        f"{o['num']} | {o.get('date', '-')} | {o['client']} | {o['product']} ({o.get('cold_room', COLD_ROOMS[0])} | {o.get('classification', 'Estándar / B2B')} - {format_caliber_display(bool(o.get('has_caliber', False)), o.get('caliber_text', ''))}) — {o.get('despacho_estado', 'En Preparación')}"
         for o in st.session_state.orders
     ]
     sel_ord_idx = st.selectbox(
@@ -1049,7 +1202,7 @@ with tab4:
     )
     target_order = st.session_state.orders[sel_ord_idx]
 
-    d_col1, d_col2 = st.columns(2)
+    d_col1, d_col2, d_col3 = st.columns(3)
     with d_col1:
         driver_unit = st.text_input(
             "Chofer / Unidad de Transporte",
@@ -1070,16 +1223,24 @@ with tab4:
             ),
             key="disp_status",
         )
+    with d_col3:
+        ed_disp_time = st.text_input(
+            "Hora de Despacho (Editable)",
+            value=target_order.get("dispatch_time", "-"),
+            key="ed_disp_time",
+        )
 
     if st.button("Actualizar Despacho del Pedido"):
         target_order["driver"] = driver_unit
         target_order["saneo"] = saneo_ok
         target_order["despacho_estado"] = disp_status
-        if disp_status == "Despachado":
+        if disp_status == "Despachado" and (not ed_disp_time.strip() or ed_disp_time.strip() == "-"):
             target_order["dispatch_time"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        else:
+            target_order["dispatch_time"] = ed_disp_time.strip() or "-"
         add_audit(
             "Despacho",
-            f"{target_order['num']} -> {disp_status} | {target_order.get('cold_room', 'Cámara Fría #1')} | Unidad: {driver_unit} | Saneo:"
+            f"{target_order['num']} -> {disp_status} | {target_order.get('cold_room', COLD_ROOMS[0])} | Unidad: {driver_unit} | Saneo:"
             f" {'OK' if saneo_ok else 'Pendiente'}.",
         )
         st.success("Estado de despacho actualizado y guardado.")
@@ -1092,7 +1253,7 @@ with tab4:
             "Fecha Pedido": o.get("date", "-"),
             "Cliente": o["client"],
             "Fruta": o["product"],
-            "Cámara": o.get("cold_room", "Cámara Fría #1 (0°C - 2°C)"),
+            "Cámara": o.get("cold_room", COLD_ROOMS[0]),
             "Condición": o.get("classification", "Estándar / B2B"),
             "Calibre": format_caliber_display(bool(o.get("has_caliber", False)), o.get("caliber_text", "")),
             "Cajas": o["boxes"],
@@ -1110,7 +1271,7 @@ with tab5:
         "Fruta / Cámara",
         range(len(st.session_state.lots)),
         format_func=lambda i: (
-            f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', 'Cámara Fría #1')} | Condición:"
+            f"{st.session_state.lots[i]['product']} | {st.session_state.lots[i].get('cold_room', COLD_ROOMS[0])} | Condición:"
             f" {st.session_state.lots[i].get('classification', 'Estándar / B2B')} |"
             f" {format_caliber_display(bool(st.session_state.lots[i].get('has_caliber', False)), st.session_state.lots[i].get('caliber_text', ''))}"
         ),
@@ -1124,8 +1285,8 @@ with tab5:
             st.error("Cantidad mayor al stock disponible.")
         else:
             l["boxes"] -= m_qty
-            loss = round(m_qty * l["cost"], 2)
-            st.session_state.shrinkage_total += loss
+            loss = round(m_qty * float(l["cost"]), 2)
+            st.session_state.shrinkage_total = round(float(st.session_state.shrinkage_total) + loss, 2)
             st.session_state.accounting.insert(
                 0,
                 {
@@ -1144,6 +1305,15 @@ with tab5:
             st.success("Merma registrada y guardada.")
             st.rerun()
 
+    with st.expander("Editar Total Acumulado de Mermas ($)"):
+        ed_mer_tot = st.number_input("Total Mermas ($)", min_value=0.0, value=float(st.session_state.shrinkage_total), step=5.0, key="ed_mer_tot")
+        if st.button("Guardar Total de Mermas"):
+            st.session_state.shrinkage_total = round(float(ed_mer_tot), 2)
+            add_audit("Edición Merma", f"Total de mermas ajustado a ${st.session_state.shrinkage_total:,.2f}.")
+            st.success("Total de mermas actualizado.")
+            st.rerun()
+
+    st.markdown("---")
     st.subheader("Registrar Devolución (Chofer Exonerado)")
     r_ord = st.text_input("N° Pedido", value="PED-2026-101", key="ret_o")
     r_qty = st.number_input("Cajas Devueltas", min_value=1, value=3, key="ret_q")
@@ -1157,12 +1327,25 @@ with tab5:
         key="ret_a",
     )
     if st.button("Guardar Devolución"):
+        d_now = datetime.now().strftime("%Y-%m-%d")
+        st.session_state.returns_log.insert(
+            0,
+            {
+                "Fecha": d_now,
+                "Pedido": r_ord,
+                "Cajas": int(r_qty),
+                "Área Responsable": r_area,
+                "Chofer": "Exonerado",
+            },
+        )
         add_audit(
             "Devolución",
             f"Pedido {r_ord}: {r_qty} cajas imputadas a {r_area}. Chofer exonerado.",
         )
         st.success("Devolución guardada y chofer exonerado.")
         st.rerun()
+
+    st.table(st.session_state.returns_log)
 
 with tab6:
     st.subheader("Registrar Cobranza")
@@ -1171,7 +1354,7 @@ with tab6:
         range(len(st.session_state.clients)),
         format_func=lambda i: (
             f"{st.session_state.clients[i]['name']} (Saldo:"
-            f" ${st.session_state.clients[i]['balance']:,.2f})"
+            f" ${float(st.session_state.clients[i].get('balance', 0.0)):,.2f})"
         ),
         key="cob_c",
     )
@@ -1180,7 +1363,7 @@ with tab6:
     )
     if st.button("Registrar Cobro"):
         cli = st.session_state.clients[c_idx]
-        cli["balance"] = max(0.0, round(cli["balance"] - c_amt, 2))
+        cli["balance"] = max(0.0, round(float(cli.get("balance", 0.0)) - float(c_amt), 2))
         ref = f"COB-{datetime.now().strftime('%H%M%S')}"
         st.session_state.accounting.insert(
             0,
@@ -1189,12 +1372,12 @@ with tab6:
                 "Ref": ref,
                 "Debe": "1101 Bancos",
                 "Haber": "1103 Cuentas por Cobrar",
-                "Monto ($)": c_amt,
+                "Monto ($)": round(float(c_amt), 2),
             },
         )
         add_audit(
             "Cobranza",
-            f"Cobro de ${c_amt:,.2f} aplicado a {cli['name']} (Ref: {ref}).",
+            f"Cobro de ${float(c_amt):,.2f} aplicado a {cli['name']} (Ref: {ref}).",
         )
         st.success("Cobranza asentada y guardada en Libro Diario.")
         st.rerun()
@@ -1253,6 +1436,39 @@ with tab6:
         st.success("Movimiento de caja chica registrado.")
         st.rerun()
 
+    if st.session_state.petty_cash:
+        with st.expander("Editar o Eliminar Movimiento de Caja Chica"):
+            pc_idx = st.selectbox(
+                "Seleccionar Movimiento",
+                range(len(st.session_state.petty_cash)),
+                format_func=lambda i: f"{st.session_state.petty_cash[i].get('Ref', '')} | {st.session_state.petty_cash[i].get('Detalle', '')} (${float(st.session_state.petty_cash[i].get('Monto ($)', 0.0)):,.2f})",
+                key="pc_edit_sel",
+            )
+            t_pc = st.session_state.petty_cash[pc_idx]
+            pce1, pce2, pce3 = st.columns(3)
+            with pce1:
+                ed_pc_ref = st.text_input("Referencia", value=t_pc.get("Ref", ""), key="ed_pc_ref")
+            with pce2:
+                ed_pc_desc = st.text_input("Detalle", value=t_pc.get("Detalle", ""), key="ed_pc_desc")
+            with pce3:
+                ed_pc_amt = st.number_input("Monto ($)", value=float(t_pc.get("Monto ($)", 0.0)), step=5.0, key="ed_pc_amt")
+            pb1, pb2 = st.columns(2)
+            with pb1:
+                if st.button("Guardar Movimiento Caja Chica"):
+                    t_pc["Ref"] = ed_pc_ref.strip() or t_pc.get("Ref", "CC")
+                    t_pc["Detalle"] = ed_pc_desc.strip() or t_pc.get("Detalle", "")
+                    t_pc["Monto ($)"] = round(float(ed_pc_amt), 2)
+                    add_audit("Edición Caja Chica", f"Editado {t_pc['Ref']} (${t_pc['Monto ($)']:,.2f}).")
+                    st.success("Movimiento actualizado.")
+                    st.rerun()
+            with pb2:
+                if st.button("Eliminar Movimiento Caja Chica"):
+                    rem_ref = t_pc.get("Ref", "")
+                    st.session_state.petty_cash.pop(pc_idx)
+                    add_audit("Eliminar Caja Chica", f"Eliminado movimiento {rem_ref}.")
+                    st.success("Movimiento eliminado.")
+                    st.rerun()
+
     st.table(st.session_state.petty_cash)
 
     st.markdown("---")
@@ -1291,10 +1507,88 @@ with tab6:
         st.success("Conciliación bancaria guardada.")
         st.rerun()
 
+    if st.session_state.bank_reconciliations:
+        with st.expander("Editar o Eliminar Conciliación Bancaria"):
+            br_idx = st.selectbox(
+                "Seleccionar Conciliación",
+                range(len(st.session_state.bank_reconciliations)),
+                format_func=lambda i: f"{st.session_state.bank_reconciliations[i].get('Fecha', '')} | {st.session_state.bank_reconciliations[i].get('Banco / Cuenta', '')} (Dif: ${float(st.session_state.bank_reconciliations[i].get('Diferencia Conciliada ($)', 0.0)):,.2f})",
+                key="br_edit_sel",
+            )
+            t_br = st.session_state.bank_reconciliations[br_idx]
+            bre1, bre2, bre3, bre4 = st.columns(4)
+            with bre1:
+                ed_br_bank = st.text_input("Banco / Cuenta", value=t_br.get("Banco / Cuenta", ""), key="ed_br_bank")
+            with bre2:
+                ed_br_book = st.number_input("Saldo Libros ($)", value=float(t_br.get("Saldo Libros ($)", 0.0)), step=50.0, key="ed_br_book")
+            with bre3:
+                ed_br_stmt = st.number_input("Saldo Banco ($)", value=float(t_br.get("Saldo Banco ($)", 0.0)), step=50.0, key="ed_br_stmt")
+            with bre4:
+                ed_br_pend = st.number_input("Partidas Pendientes ($)", value=float(t_br.get("Partidas Pendientes ($)", 0.0)), step=10.0, key="ed_br_pend")
+            brb1, brb2 = st.columns(2)
+            with brb1:
+                if st.button("Guardar Cambios Conciliación"):
+                    new_diff = round((float(ed_br_stmt) + float(ed_br_pend)) - float(ed_br_book), 2)
+                    t_br["Banco / Cuenta"] = ed_br_bank.strip() or t_br.get("Banco / Cuenta", "")
+                    t_br["Saldo Libros ($)"] = round(float(ed_br_book), 2)
+                    t_br["Saldo Banco ($)"] = round(float(ed_br_stmt), 2)
+                    t_br["Partidas Pendientes ($)"] = round(float(ed_br_pend), 2)
+                    t_br["Diferencia Conciliada ($)"] = new_diff
+                    t_br["Estado"] = "Conciliado" if abs(new_diff) < 0.01 else "Con Diferencia"
+                    add_audit("Edición Conciliación", f"Actualizada conciliación {t_br['Banco / Cuenta']} (Dif: ${new_diff:,.2f}).")
+                    st.success("Conciliación editada.")
+                    st.rerun()
+            with brb2:
+                if st.button("Eliminar Conciliación Seleccionada"):
+                    rem_b = t_br.get("Banco / Cuenta", "")
+                    st.session_state.bank_reconciliations.pop(br_idx)
+                    add_audit("Eliminar Conciliación", f"Eliminada conciliación {rem_b}.")
+                    st.success("Conciliación eliminada.")
+                    st.rerun()
+
     st.table(st.session_state.bank_reconciliations)
 
     st.markdown("---")
     st.subheader("Libro Diario (Partida Doble)")
+    if st.session_state.accounting:
+        with st.expander("Editar o Eliminar Asiento del Libro Diario"):
+            ac_idx = st.selectbox(
+                "Seleccionar Asiento",
+                range(len(st.session_state.accounting)),
+                format_func=lambda i: f"{st.session_state.accounting[i].get('Fecha', '')} | {st.session_state.accounting[i].get('Ref', '')} | ${float(st.session_state.accounting[i].get('Monto ($)', 0.0)):,.2f}",
+                key="ac_edit_sel",
+            )
+            t_ac = st.session_state.accounting[ac_idx]
+            ace1, ace2, ace3, ace4, ace5 = st.columns(5)
+            with ace1:
+                ed_ac_date = st.text_input("Fecha", value=t_ac.get("Fecha", ""), key="ed_ac_date")
+            with ace2:
+                ed_ac_ref = st.text_input("Ref", value=t_ac.get("Ref", ""), key="ed_ac_ref")
+            with ace3:
+                ed_ac_deb = st.text_input("Debe", value=t_ac.get("Debe", ""), key="ed_ac_deb")
+            with ace4:
+                ed_ac_hab = st.text_input("Haber", value=t_ac.get("Haber", ""), key="ed_ac_hab")
+            with ace5:
+                ed_ac_amt = st.number_input("Monto ($)", value=float(t_ac.get("Monto ($)", 0.0)), step=10.0, key="ed_ac_amt")
+            acb1, acb2 = st.columns(2)
+            with acb1:
+                if st.button("Guardar Cambios Asiento"):
+                    t_ac["Fecha"] = ed_ac_date.strip() or t_ac.get("Fecha", "")
+                    t_ac["Ref"] = ed_ac_ref.strip() or t_ac.get("Ref", "")
+                    t_ac["Debe"] = ed_ac_deb.strip() or t_ac.get("Debe", "")
+                    t_ac["Haber"] = ed_ac_hab.strip() or t_ac.get("Haber", "")
+                    t_ac["Monto ($)"] = round(float(ed_ac_amt), 2)
+                    add_audit("Edición Libro Diario", f"Editado asiento {t_ac['Ref']} (${t_ac['Monto ($)']:,.2f}).")
+                    st.success("Asiento actualizado.")
+                    st.rerun()
+            with acb2:
+                if st.button("Eliminar Asiento Seleccionado"):
+                    rem_r = t_ac.get("Ref", "")
+                    st.session_state.accounting.pop(ac_idx)
+                    add_audit("Eliminar Asiento", f"Eliminado asiento {rem_r}.")
+                    st.success("Asiento eliminado.")
+                    st.rerun()
+
     st.table(st.session_state.accounting)
 
     st.subheader("Bitácora de Auditoría")
