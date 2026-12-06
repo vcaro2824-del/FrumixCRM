@@ -1,1613 +1,656 @@
-import streamlit as st
-import pandas as pd
-from datetime import datetime, date, timedelta, timezone
-import sqlite3
-import json
-import threading
-import time
-import urllib.request
-import os
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frumix ERP B2B — FRUMIX C.A.</title>
+<style>
+  :root {
+    --purple: #714B67;
+    --purple-dark: #56364e;
+    --teal: #017E84;
+    --bg: #f3f4f6;
+    --card: #ffffff;
+    --border: #e5e7eb;
+    --text: #1f2937;
+    --muted: #6b7280;
+  }
+  * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--text); }
 
-venezuela_tz = timezone(timedelta(hours=-4))
+  .login-wrap {
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 18px; background: linear-gradient(145deg, #2b182f 0%, #5c3a54 55%, #1e293b 100%);
+  }
+  .login-box {
+    width: 100%; max-width: 420px; background: #fff; border-radius: 14px;
+    overflow: hidden; box-shadow: 0 20px 40px rgba(0,0,0,0.3);
+  }
+  .login-top { background: var(--purple); color: #fff; padding: 22px 20px; text-align: center; }
+  .login-top h1 { margin: 4px 0 0; font-size: 21px; }
+  .login-top p { margin: 4px 0 0; font-size: 12.5px; opacity: 0.9; }
+  .login-form { padding: 22px 20px; }
+  .field { margin-bottom: 13px; }
+  .field label { display: block; font-size: 12.5px; font-weight: 700; margin-bottom: 5px; color: #374151; }
+  .field input, .field select {
+    width: 100%; padding: 10px 12px; border: 1px solid #cbd5e1; border-radius: 8px;
+    font-size: 14px; background: #fff;
+  }
+  .btn-main {
+    width: 100%; padding: 12px; border: none; border-radius: 8px;
+    background: var(--purple); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+  .err-msg {
+    background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;
+    padding: 9px 11px; border-radius: 8px; font-size: 12.5px; margin-bottom: 12px; display: none;
+  }
+  .demo-users {
+    margin-top: 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 9px;
+    padding: 11px; font-size: 11.5px; color: #475569; line-height: 1.5;
+  }
 
-def get_now_vz():
-    return datetime.now(venezuela_tz)
+  #app-shell { display: none; padding-bottom: 78px; }
+  .header {
+    background: var(--purple); color: #fff; padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    position: sticky; top: 0; z-index: 40;
+  }
+  .header-title { font-weight: 700; font-size: 15px; }
+  .header-sub { font-size: 11px; opacity: 0.88; }
+  .btn-exit {
+    background: rgba(255,255,255,0.18); color: #fff; border: none;
+    padding: 7px 10px; border-radius: 7px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
 
-def get_today_vz():
-    return datetime.now(venezuela_tz).date()
+  .wrap { padding: 14px; max-width: 1020px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px; border-left: 4px solid var(--purple);
+  }
+  .kpi.teal { border-left-color: var(--teal); }
+  .kpi.amber { border-left-color: #d97706; }
+  .kpi.red { border-left-color: #dc2626; }
+  .kpi-lbl { font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+  .kpi-num { font-size: 19px; font-weight: 800; margin: 4px 0 2px; }
+  .kpi-note { font-size: 11px; color: var(--muted); }
 
-def format_date_str(fecha_obj):
-    if isinstance(fecha_obj, (datetime, date)):
-        return fecha_obj.strftime("%d/%m/%Y")
-    elif isinstance(fecha_obj, str) and "-" in fecha_obj:
-        try:
-            partes = fecha_obj.split("-")
-            if len(partes) == 3:
-                return f"{partes[2]}/{partes[1]}/{partes[0]}"
-        except:
-            pass
-    return str(fecha_obj)
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; margin-bottom: 14px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 14.5px; font-weight: 700; color: #111827; }
 
-st.set_page_config(
-    page_title="Frumix C.A. - ERP B2B Enterprise Elite V47",
-    page_icon="🍓",
-    layout="wide",
-)
+  .btn {
+    padding: 9px 12px; border-radius: 7px; border: none; font-size: 12.5px;
+    font-weight: 700; cursor: pointer;
+  }
+  .btn-purple { background: var(--purple); color: #fff; }
+  .btn-teal { background: var(--teal); color: #fff; }
+  .btn-dark { background: #1e293b; color: #fff; }
+  .btn-sm { padding: 5px 8px; font-size: 11px; }
 
-def keep_alive():
-    while True:
-        try:
-            urllib.request.urlopen("http://localhost:8501/_stcore/health", timeout=5)
-        except:
-            pass
-        time.sleep(120)
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 580px; }
+  th { text-align: left; padding: 8px; background: #f8fafc; border-bottom: 2px solid var(--border); }
+  td { padding: 8px; border-bottom: 1px solid var(--border); }
 
-threading.Thread(target=keep_alive, daemon=True).start()
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; }
+  .g { background: #dcfce7; color: #166534; }
+  .a { background: #fef3c7; color: #92400e; }
+  .r { background: #fee2e2; color: #991b1b; }
+  .b { background: #dbeafe; color: #1e40af; }
 
-# ---------------------------------------------------------
-# RUTA PERSISTENTE DE BASE DE DATOS
-# ---------------------------------------------------------
-DB_FILE_NAME = "frumix_enterprise_elite_v47.db"
+  .tab { display: none; }
+  .tab.active { display: block; }
 
-def get_db_path():
-    base_dir = os.path.dirname(os.path.abspath(__file__)) if '__file__' in globals() else os.getcwd()
-    data_dir = os.path.join(base_dir, "data")
-    if not os.path.exists(data_dir):
-        try:
-            os.makedirs(data_dir, exist_ok=True)
-        except:
-            pass
-    if os.path.exists(data_dir):
-        return os.path.join(data_dir, DB_FILE_NAME)
-    return os.path.join(base_dir, DB_FILE_NAME)
+  .quote-sheet {
+    border: 2px solid #cbd5e1; border-radius: 10px; padding: 16px; background: #fff;
+    margin-top: 12px;
+  }
+  .quote-header {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    border-bottom: 3px solid var(--purple); padding-bottom: 12px; margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .frumix-logo-box { display: flex; align-items: center; gap: 10px; }
+  .frumix-tricolor {
+    display: flex; flex-direction: column; width: 12px; height: 42px; border-radius: 3px; overflow: hidden;
+  }
+  .frumix-tricolor span:nth-child(1) { flex: 1; background: #e11d48; }
+  .frumix-tricolor span:nth-child(2) { flex: 1; background: #16a34a; }
+  .frumix-tricolor span:nth-child(3) { flex: 1; background: #f59e0b; }
+  .frumix-brand-name { font-size: 20px; font-weight: 900; letter-spacing: 0.6px; color: #1e293b; }
+  .frumix-rif { font-size: 11px; color: #475569; font-weight: 600; }
+  .quote-meta { font-size: 11.5px; color: #334155; text-align: right; line-height: 1.5; }
+  .quote-legend {
+    background: #f8fafc; border-left: 4px solid var(--teal); padding: 8px 11px;
+    font-size: 11.5px; color: #334155; margin-bottom: 12px; border-radius: 0 6px 6px 0;
+  }
+  .quote-footer {
+    margin-top: 18px; padding-top: 14px; border-top: 1px dashed #cbd5e1;
+    display: flex; justify-content: space-around; align-items: center; flex-wrap: wrap; gap: 16px;
+    text-align: center;
+  }
+  .sig-box { min-width: 210px; font-size: 11.5px; color: #334155; }
+  .sig-line { border-top: 1px solid #334155; margin-bottom: 4px; padding-top: 4px; font-weight: 700; }
+  .frumix-seal {
+    display: inline-block; border: 2.5px solid #714B67; color: #714B67;
+    border-radius: 8px; padding: 6px 12px; font-weight: 800; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.8px; transform: rotate(-4deg);
+    background: rgba(113, 75, 103, 0.05);
+  }
 
-DB_NAME = get_db_path()
+  .bottom-nav {
+    position: fixed; bottom: 0; left: 0; right: 0; background: #fff;
+    border-top: 1px solid var(--border); display: flex; justify-content: space-around;
+    padding: 6px 4px; z-index: 45;
+  }
+  .bnav-btn {
+    background: none; border: none; color: #64748b; font-size: 10.5px; font-weight: 700;
+    padding: 6px 4px; border-radius: 6px; cursor: pointer; flex: 1;
+  }
+  .bnav-btn.active { color: var(--purple); background: #f3e8ff; }
 
-def init_db():
-    conn = sqlite3.connect(DB_NAME)
-    cursor = conn.cursor()
-    
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS clientes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            matriz TEXT,
-            sucursal TEXT,
-            segmento TEXT,
-            tarifa TEXT,
-            dupla TEXT,
-            telefono TEXT,
-            contacto TEXT,
-            limite_credito_dias INTEGER DEFAULT 15,
-            limite_credito_dolares REAL DEFAULT 15000.0,
-            ultimo_pedido TEXT
-        )
-    """)
-    
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS matriz_precios (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            codigo TEXT,
-            barra TEXT,
-            descripcion TEXT,
-            maneja_calibre TEXT,
-            clasificacion_calidad TEXT,
-            empaque_kg REAL,
-            costo_caja REAL,
-            precio_caja REAL,
-            precio_kg REAL,
-            margen_pct REAL
-        )
-    """)
+  .toast {
+    position: fixed; bottom: 68px; left: 50%; transform: translateX(-50%);
+    background: #111827; color: #fff; padding: 9px 15px; border-radius: 999px;
+    font-size: 12px; display: none; z-index: 100; white-space: nowrap;
+  }
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS cotizador_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            descripcion TEXT,
-            calibre_sugerido TEXT,
-            empaque_kg REAL,
-            precio_caja REAL,
-            orden INTEGER
-        )
-    """)
+  @media print {
+    .header, .bottom-nav, .no-print, #login-screen, #toast { display: none !important; }
+    #app-shell { display: block !important; padding: 0; }
+    .wrap { padding: 0; max-width: 100%; }
+    .card { border: none; padding: 0; }
+    .quote-sheet { border: 1px solid #94a3b8; }
+  }
+</style>
+</head>
+<body>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS cotizaciones_guardadas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nro_cotizacion TEXT,
-            cliente TEXT,
-            fecha_cotizacion TEXT,
-            validez TEXT,
-            detalle_json TEXT
-        )
-    """)
-    
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS pedidos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nro_pedido TEXT,
-            cliente TEXT,
-            sucursal TEXT,
-            realizado_por TEXT,
-            atendido_por TEXT,
-            recibido_por TEXT,
-            datos_importantes TEXT,
-            fecha_pedido TEXT,
-            monto_total REAL,
-            costo_total REAL,
-            ganancia_estimada REAL,
-            estatus_despacho TEXT,
-            detalle_json TEXT
-        )
-    """)
+<div id="login-screen" class="login-wrap">
+  <div class="login-box">
+    <div class="login-top">
+      <div style="font-size:11px;letter-spacing:1px;text-transform:uppercase;opacity:0.85;">FRUMIX C.A. • RIF: J-40985632-1</div>
+      <h1>Frumix ERP B2B</h1>
+      <p>Acceso seguro desde tu teléfono • Caracas</p>
+    </div>
+    <div class="login-form">
+      <div id="login-err" class="err-msg"></div>
+      <div class="field">
+        <label>Usuario</label>
+        <input id="inp-user" type="text" placeholder="Ej: dueno, ventas, operaciones, contabilidad">
+      </div>
+      <div class="field">
+        <label>Contraseña</label>
+        <input id="inp-pass" type="password" placeholder="Escribe tu contraseña">
+      </div>
+      <button class="btn-main" onclick="doLogin()">Entrar al Sistema</button>
+      <div class="demo-users">
+        <strong>Claves de acceso:</strong><br>
+        • <b>dueno</b> / <code>Frumix2026*</code><br>
+        • <b>ventas</b> / <code>Ventas2026*</code><br>
+        • <b>operaciones</b> / <code>Operaciones2026*</code><br>
+        • <b>contabilidad</b> / <code>Conta2026*</code>
+      </div>
+    </div>
+  </div>
+</div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS cobranza (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nro_factura TEXT,
-            cliente TEXT,
-            fecha_emision TEXT,
-            fecha_vencimiento TEXT,
-            monto_factura REAL,
-            monto_pagado REAL,
-            estatus_pago TEXT
-        )
-    """)
+<div id="app-shell">
+  <div class="header">
+    <div>
+      <div class="header-title">Frumix ERP B2B</div>
+      <div class="header-sub" id="session-info">Sesión activa</div>
+    </div>
+    <div style="display:flex;gap:6px;">
+      <button class="btn-exit" onclick="resetPhoneData()">Reiniciar</button>
+      <button class="btn-exit" onclick="doLogout()">Salir</button>
+    </div>
+  </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS inventario (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            lote TEXT,
-            producto TEXT,
-            calibre TEXT,
-            stock_cajas REAL,
-            costo_unitario_caja REAL,
-            fecha_ingreso TEXT
-        )
-    """)
+  <div class="wrap">
+    <div id="tab-home" class="tab active">
+      <div class="kpis" id="kpi-box"></div>
+      <div class="card">
+        <h3>Pedidos y Estado de Saneo</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Pedido</th><th>Cliente</th><th>Calibre</th><th>Cajas</th><th>Total</th><th>Saneo</th><th>Acción</th></tr></thead>
+            <tbody id="home-orders"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS movimientos_inventario (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            lote TEXT,
-            producto TEXT,
-            calibre TEXT,
-            tipo_movimiento TEXT,
-            cantidad REAL,
-            motivo TEXT,
-            fecha_movimiento TEXT,
-            responsable TEXT
-        )
-    """)
+    <div id="tab-cotiza" class="tab">
+      <div class="card no-print">
+        <h3>Generador de Cotización / Lista de Precios Oficial Frumix</h3>
+        <div class="field">
+          <label>Cuenta Clave / Cliente</label>
+          <select id="cot-client" onchange="renderQuotePreview()"></select>
+        </div>
+        <div class="field">
+          <label>Tarifa Comercial</label>
+          <select id="cot-tarifa" onchange="renderQuotePreview()">
+            <option value="A">Tarifa A — Mayorista / Gran Volumen</option>
+            <option value="B">Tarifa B — Regular / Fruterías y Minimarkets</option>
+            <option value="C">Tarifa C — Preferencial / Cliente Fiel / HORECA</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Fruta / Lote y Calibre</label>
+          <select id="cot-lot" onchange="renderQuotePreview()"></select>
+        </div>
+        <div class="field">
+          <label>Cantidad de Cajas a Cotizar</label>
+          <input id="cot-qty" type="number" min="1" value="25" oninput="renderQuotePreview()">
+        </div>
+        <div class="field">
+          <label>Vigencia de la Cotización</label>
+          <input id="cot-vigencia" type="text" value="Vigente a partir de hoy • Vence en 72 horas" oninput="renderQuotePreview()">
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-purple" style="flex:1;" onclick="saveQuoteToOrder()">Emitir y Guardar Cotización</button>
+          <button class="btn btn-dark" onclick="window.print()">Imprimir / Guardar PDF</button>
+        </div>
+      </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS mermas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            lote TEXT,
-            producto TEXT,
-            calibre TEXT,
-            cantidad_perdida REAL,
-            costo_unitario REAL,
-            perdida_monetaria REAL,
-            motivo TEXT,
-            fecha_merma TEXT
-        )
-    """)
+      <div class="card">
+        <h3>Vista Previa Oficial Imprimible / Descargable</h3>
+        <div id="quote-preview" class="quote-sheet"></div>
+      </div>
+    </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS devoluciones (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nro_pedido TEXT,
-            cliente TEXT,
-            sucursal TEXT,
-            producto TEXT,
-            calibre TEXT,
-            cantidad_devuelta TEXT,
-            motivo_devolucion TEXT,
-            destino_accion TEXT,
-            fecha_devolucion TEXT
-        )
-    """)
+    <div id="tab-ventas" class="tab">
+      <div class="card">
+        <h3>Nuevo Pedido (Valida Stock FIFO)</h3>
+        <div class="field"><label>Cliente B2B / HORECA</label><select id="sel-client"></select></div>
+        <div class="field"><label>Lote y Calibre Disponible</label><select id="sel-lot"></select></div>
+        <div class="field"><label>Cantidad de Cajas</label><input id="inp-qty" type="number" min="1" value="10"></div>
+        <button class="btn btn-purple" style="width:100%;" onclick="addOrder()">Registrar Pedido y Descontar Stock</button>
+      </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS bitacora_auditoria (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            usuario TEXT,
-            rol TEXT,
-            accion TEXT,
-            detalles TEXT,
-            fecha_hora TEXT
-        )
-    """)
+      <div class="card">
+        <h3>Inventario FIFO en Cámara Fría</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Lote</th><th>Ingreso</th><th>Producto</th><th>Calibre</th><th>Disp.</th><th>Tarifa</th></tr></thead>
+            <tbody id="lots-tbl"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
 
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS clientes_cotizaciones (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre_cliente_o_asesor TEXT,
-            empresa TEXT,
-            observacion TEXT
-        )
-    """)
+    <div id="tab-ops" class="tab">
+      <div class="card">
+        <h3>Registrar Merma (Sin Depender de una Sola Persona)</h3>
+        <div class="field"><label>Lote</label><select id="mer-lot"></select></div>
+        <div class="field"><label>Cajas en Merma</label><input id="mer-qty" type="number" min="1" value="2"></div>
+        <div class="field"><label>Motivo</label><input id="mer-reason" type="text" value="Maduración / selección"></div>
+        <button class="btn btn-teal" style="width:100%;" onclick="addShrinkage()">Guardar Merma y Asentar</button>
+      </div>
 
-    conn.commit()
-    conn.close()
+      <div class="card">
+        <h3>Registrar Devolución (Chofer Exonerado)</h3>
+        <div class="field"><label>N° Pedido</label><input id="ret-ord" type="text" value="PED-2026-101"></div>
+        <div class="field"><label>Cajas Devueltas</label><input id="ret-qty" type="number" min="1" value="3"></div>
+        <div class="field"><label>Área Responsable</label>
+          <select id="ret-area">
+            <option>Almacén / Saneo Previo</option>
+            <option>Error en Toma de Pedido</option>
+            <option>Rechazo Comercial Cliente</option>
+          </select>
+        </div>
+        <button class="btn btn-purple" style="width:100%;" onclick="addReturn()">Guardar Devolución</button>
+      </div>
+    </div>
 
-init_db()
+    <div id="tab-conta" class="tab">
+      <div class="card">
+        <h3>Registrar Cobro / Abono a Cliente</h3>
+        <div class="field"><label>Cliente con Saldo</label><select id="cob-client"></select></div>
+        <div class="field"><label>Monto Cobrado ($)</label><input id="cob-amt" type="number" step="0.01" value="500"></div>
+        <button class="btn btn-teal" style="width:100%;" onclick="addPayment()">Registrar Cobro</button>
+      </div>
 
-EMPRESA = {
-    "nombre": "FRUMIX C.A.",
-    "rif": "J-40985632-1",
-    "direccion": "Centro de Distribución Principal, Caracas, Venezuela",
-    "telefono": "+58 412-FRUMIX1",
+      <div class="card">
+        <h3>Libro Diario (Partida Doble)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Fecha</th><th>Ref</th><th>Debe</th><th>Haber</th><th>Monto</th></tr></thead>
+            <tbody id="conta-tbl"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Auditoría (Usuario, Rol y Hora)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Hora</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead>
+            <tbody id="audit-tbl"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="bottom-nav">
+    <button class="bnav-btn active" onclick="openTab('home', this)">Tablero</button>
+    <button class="bnav-btn" onclick="openTab('cotiza', this)">Cotización</button>
+    <button class="bnav-btn" onclick="openTab('ventas', this)">Ventas/FIFO</button>
+    <button class="bnav-btn" onclick="openTab('ops', this)">Mermas/Dev.</button>
+    <button class="bnav-btn" onclick="openTab('conta', this)">Contabilidad</button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const USERS = {
+  dueno: { pass: "Frumix2026*", name: "Director General", role: "Dirección / Vendedor Principal" },
+  ventas: { pass: "Ventas2026*", name: "Ventas B2B / HORECA", role: "Ventas" },
+  operaciones: { pass: "Operaciones2026*", name: "Pedidos y Despacho", role: "Operaciones" },
+  contabilidad: { pass: "Conta2026*", name: "Contabilidad", role: "Contabilidad y Finanzas" }
+};
+
+const SEED = {
+  clients: [
+    { id: 1, name: "Supermercados Central Caracas C.A.", channel: "Supermercado Gran Escala", caliber: "Calibre 88 / 100", balance: 6420 },
+    { id: 2, name: "Distribuidora Mayorista Coche C.A.", channel: "Mayorista", caliber: "Calibre 113 / 125", balance: 3100 },
+    { id: 3, name: "Hotel Altamira Suites & Dining", channel: "HORECA", caliber: "Calibre 72 / 88", balance: 890 },
+    { id: 4, name: "Central Madeirense", channel: "Cuenta Clave B2B", caliber: "Calibre 88 / 100", balance: 0 },
+    { id: 5, name: "Sigo / Río Caracas / Plan Suárez", channel: "Cuenta Clave B2B", caliber: "Calibre 100 / 113", balance: 0 }
+  ],
+  lots: [
+    { id: 1, code: "LOT-2026-01", date: "2026-11-28", product: "Manzana Roja Importada", caliber: "Calibre 88", boxes: 140, cost: 22, price: 31 },
+    { id: 2, code: "LOT-2026-02", date: "2026-11-30", product: "Manzana Roja Importada", caliber: "Calibre 100", boxes: 185, cost: 20.5, price: 29 },
+    { id: 3, code: "LOT-2026-04", date: "2026-12-02", product: "Uva Red Globe", caliber: "Caja 8.2 kg", boxes: 95, cost: 26, price: 36 }
+  ],
+  orders: [
+    { id: 101, num: "PED-2026-101", client: "Supermercados Central Caracas C.A.", product: "Manzana Roja Importada", caliber: "Calibre 88", boxes: 60, total: 1860, saneo: true },
+    { id: 103, num: "PED-2026-103", client: "Distribuidora Mayorista Coche C.A.", product: "Manzana Roja Importada", caliber: "Calibre 100", boxes: 80, total: 2320, saneo: false }
+  ],
+  shrinkageTotal: 88,
+  quoteSeq: 205,
+  accounting: [
+    { date: "2026-12-05", ref: "PED-2026-101", debit: "1103 Cuentas por Cobrar", credit: "4101 Ventas B2B", amount: 1860 },
+    { date: "2026-12-05", ref: "MER-001", debit: "5204 Mermas Perecederos", credit: "1105 Inventario Frutas", amount: 88 }
+  ],
+  audit: [
+    { time: "2026-12-06 08:30", user: "Sistema Frumix", action: "Inicio", detail: "Catálogo inicial de FRUMIX C.A. cargado." }
+  ]
+};
+
+let DB = JSON.parse(localStorage.getItem("frumix_mobile_v2_db") || "null") || structuredClone(SEED);
+let SESSION = JSON.parse(sessionStorage.getItem("frumix_mobile_v2_session") || "null");
+
+function saveDB() { localStorage.setItem("frumix_mobile_v2_db", JSON.stringify(DB)); }
+function nowStr() { return new Date().toISOString().replace("T", " ").slice(0, 16); }
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg; el.style.display = "block";
+  setTimeout(() => el.style.display = "none", 2600);
+}
+function logAud(action, detail) {
+  const who = SESSION ? `${SESSION.name} (${SESSION.role})` : "Usuario";
+  DB.audit.unshift({ time: nowStr(), user: who, action, detail });
 }
 
-def get_catalogo_cache():
-    conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql("SELECT * FROM matriz_precios", conn)
-    conn.close()
-    return df
-
-def get_clientes_cache():
-    conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql("SELECT * FROM clientes", conn)
-    conn.close()
-    return df
-
-def get_inventario_cache():
-    conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql("SELECT * FROM inventario", conn)
-    conn.close()
-    return df
-
-def registrar_auditoria(usuario, rol, accion, detalles):
-    try:
-        conn = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        hora_vz = get_now_vz().strftime("%d/%m/%Y %H:%M:%S")
-        cursor.execute("""
-            INSERT INTO bitacora_auditoria (usuario, rol, accion, detalles, fecha_hora)
-            VALUES (?, ?, ?, ?, ?)
-        """, (usuario, rol, accion, detalles, hora_vz))
-        conn.commit()
-        conn.close()
-    except:
-        pass
-
-if "autenticado" not in st.session_state:
-    st.session_state.autenticado = False
-    st.session_state.usuario = ""
-    st.session_state.rol = ""
-
-if not st.session_state.autenticado:
-    st.title("🍓 Frumix C.A. - Control de Acceso ERP B2B")
-    st.write("Ingrese sus credenciales corporativas autorizadas.")
-    
-    with st.form("form_login"):
-        user_input = st.text_input("Usuario (ej. gerencia, ventas)")
-        pass_input = st.text_input("Contraseña", type="password")
-        btn_login = st.form_submit_button("Iniciar Sesión")
-        
-        if btn_login:
-            credenciales = {
-                "gerencia": ("frumix2026*", "Gerencia General"),
-                "ventas": ("ventas123", "Equipo Comercial")
-            }
-            if user_input in credenciales and credenciales[user_input][0] == pass_input:
-                st.session_state.autenticado = True
-                st.session_state.usuario = user_input
-                st.session_state.rol = credenciales[user_input][1]
-                
-                registrar_auditoria(user_input, credenciales[user_input][1], "INICIO DE SESIÓN", f"Acceso exitoso al sistema por {credenciales[user_input][1]}")
-                
-                st.success(f"¡Bienvenido, {st.session_state.rol}!")
-                st.rerun()
-            else:
-                st.error("Usuario o contraseña incorrectos.")
-    st.stop()
-
-st.sidebar.markdown(f"### 🍓 {EMPRESA['nombre']}")
-st.sidebar.markdown(f"**Usuario Activo:** {st.session_state.rol}")
-if st.sidebar.button("🚪 Cerrar Sesión"):
-    registrar_auditoria(st.session_state.usuario, st.session_state.rol, "CIERRE DE SESIÓN", "El usuario cerró sesión.")
-    st.session_state.autenticado = False
-    st.rerun()
-st.sidebar.markdown("---")
-
-modulos_disponibles = [
-    "1. 📊 Dashboard Gerencial, P&L & Auditoría",
-    "2. 📦 Inventario Flexible (Tabla 100% Editable)",
-    "3. 🛒 Generador de Pedidos y Presupuestos (Manual y Formato Frumix)",
-    "4. 📄 Cotizador Pro (Historial, Edición por Cliente y Calibres)",
-    "5. 📋 Registro Manual de Facturación & CxC Independiente",
-    "6. 🍓 Catálogo de Productos (Calibre Opcional)",
-    "7. 🔄 Kardex & Trazabilidad de Lotes (FIFO)",
-    "8. 🏢 Cartera Oficial de Clientes (Manual, Editable y Sucursales)",
-    "9. 🛍️ Historial de Compras de Clientes",
-    "10. 📈 Métricas y Reportes Comerciales",
-    "11. 🎯 Embudo de Ventas (Sales Funnel)",
-    "12. 💰 Cobranza, Facturación (Editar/Eliminar) y Crédito",
-    "13. 🚚 Logística y Estatus de Despachos",
-    "14. 💲 Matriz Dinámica de Precios (Caja a KG)",
-    "15. 🗑️ Control de Mermas & Pérdidas",
-    "16. ↩️ Módulo de Devoluciones (Merma o Reingreso)",
-    "17. 📋 Historial Completo de Pedidos & Edición/Eliminación",
-]
-
-menu = st.sidebar.radio("Módulos ERP Enterprise Elite V47:", modulos_disponibles)
-
-# ---------------------------------------------------------
-# 1. DASHBOARD GERENCIAL, P&L & AUDITORÍA
-# ---------------------------------------------------------
-if menu.startswith("1."):
-    st.title("📊 Dashboard Gerencial, Estado de Resultados y Auditoría")
-    st.write("Centro analítico con control de actividad de usuarios y salud financiera.")
-
-    conn = sqlite3.connect(DB_NAME)
-    df_ped = pd.read_sql("SELECT * FROM pedidos", conn)
-    df_inv = pd.read_sql("SELECT * FROM inventario", conn)
-    df_mer = pd.read_sql("SELECT * FROM mermas", conn)
-    df_cxc = pd.read_sql("SELECT * FROM cobranza", conn)
-    df_cli = pd.read_sql("SELECT * FROM clientes", conn)
-    df_audit = pd.read_sql("SELECT * FROM bitacora_auditoria ORDER BY id DESC LIMIT 50", conn)
-    conn.close()
-
-    total_ventas = df_ped["monto_total"].sum() if not df_ped.empty else 0.0
-    ganancia_neta_pedidos = df_ped["ganancia_estimada"].sum() if not df_ped.empty else 0.0
-    val_inv = (df_inv["stock_cajas"] * df_inv["costo_unitario_caja"]).sum() if not df_inv.empty else 0.0
-    deuda_pendiente = (df_cxc[df_cxc["estatus_pago"] != "Pagado"]["monto_factura"] - df_cxc[df_cxc["estatus_pago"] != "Pagado"]["monto_pagado"]).sum() if not df_cxc.empty else 0.0
-
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        st.metric("Ventas Totales", f"${total_ventas:,.2f}")
-    with c2:
-        st.metric("Utilidad Bruta Estimada", f"${ganancia_neta_pedidos:,.2f}", delta=f"{(ganancia_neta_pedidos/total_ventas*100) if total_ventas>0 else 0:.1f}% Margen")
-    with c3:
-        st.metric("Valor Inventario en Frío", f"${val_inv:,.2f}")
-    with c4:
-        st.metric("CxC Activas", f"${deuda_pendiente:,.2f}")
-
-    st.markdown("---")
-    st.subheader("🕵️‍♂️ Bitácora de Auditoría y Control de Accesos")
-    if not df_audit.empty:
-        st.dataframe(df_audit[["fecha_hora", "usuario", "rol", "accion", "detalles"]], use_container_width=True)
-        csv_audit = df_audit.to_csv(index=False).encode('utf-8')
-        st.download_button("📥 Descargar Auditoría en Excel (CSV)", csv_audit, "auditoria_frumix.csv", "text/csv")
-    else:
-        st.info("No hay registros en la bitácora de auditoría.")
-
-# ---------------------------------------------------------
-# 2. INVENTARIO FLEXIBLE (TABLA INTERACTIVA 100% EDITABLE)
-# ---------------------------------------------------------
-elif menu.startswith("2."):
-    st.title("📦 Inventario Flexible - Tabla de Existencias 100% Editable")
-    st.write("Modifica cualquier celda directamente en la tabla y guarda los cambios permanentes.")
-
-    tab_inv1, tab_inv2, tab_inv3 = st.tabs(["📋 Existencias & Edición Directa", "➕ Añadir Lote de Fruta", "🗑️ Eliminar Lote"])
-
-    with tab_inv1:
-        df_inv = get_inventario_cache()
-        if not df_inv.empty:
-            st.subheader("📊 Tabla de Existencias en Cámaras")
-            st.info("💡 Haz clic en cualquier celda para editar el lote, producto, calibre, stock o costo directamente.")
-
-            df_editado_inv = st.data_editor(
-                df_inv,
-                use_container_width=True,
-                key="editor_inventario_general_v47",
-                num_rows="dynamic"
-            )
-
-            if st.button("💾 Guardar Todos los Cambios de la Tabla"):
-                try:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    
-                    for _, row in df_editado_inv.iterrows():
-                        cursor.execute("""
-                            UPDATE inventario 
-                            SET lote = ?, producto = ?, calibre = ?, stock_cajas = ?, costo_unitario_caja = ?, fecha_ingreso = ?
-                            WHERE id = ?
-                        """, (
-                            str(row["lote"]).upper(),
-                            str(row["producto"]).upper(),
-                            str(row["calibre"]).upper(),
-                            float(row["stock_cajas"]),
-                            float(row["costo_unitario_caja"]),
-                            format_date_str(row["fecha_ingreso"]),
-                            int(row["id"])
-                        ))
-                    
-                    conn.commit()
-                    conn.close()
-                    
-                    registrar_auditoria(st.session_state.usuario, st.session_state.rol, "EDICIÓN MASIVA INVENTARIO", "Se actualizaron existencias en la base de datos persistente.")
-                    st.success("¡Los cambios del inventario se han guardado exitosamente y de forma permanente!")
-                    st.rerun()
-                except Exception as e:
-                    if 'conn' in locals():
-                        conn.close()
-                    st.error(f"Error al guardar los cambios: {e}")
-
-            st.markdown("---")
-            csv_inv = df_inv.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Inventario en Excel (CSV)", csv_inv, "inventario_frumix.csv", "text/csv")
-        else:
-            st.info("No hay inventario registrado en cámaras.")
-
-    with tab_inv2:
-        df_cat = get_catalogo_cache()
-        lista_frutas_cat = df_cat["descripcion"].unique().tolist() if not df_cat.empty else []
-
-        if not lista_frutas_cat:
-            st.warning("⚠️ Primero debes registrar tus frutas en el módulo **'6. 🍓 Catálogo de Productos'**.")
-        else:
-            with st.form("form_ingreso_lote_flexible"):
-                st.subheader("Cargar Lote a Cámaras de Frío")
-                c1, c2 = st.columns(2)
-                with c1:
-                    fruta_sel = st.selectbox("Seleccionar Fruta", lista_frutas_cat)
-                    lote_num = st.text_input("Número de Lote", value=f"LOTE-{get_now_vz().strftime('%Y%m%d')}")
-                    
-                    fruta_lower = fruta_sel.lower()
-                    requiere_calibre = any(term in fruta_lower for term in ["manzana", "pera", "uva", "ciruela", "kiwi", "durazno", "nectarina"])
-                    
-                    if requiere_calibre:
-                        calibre_ingresado = st.text_input("Calibre Específico (Ej. 80/88 para Manzana, 100 para Pera, Jumbo para Uva)", value="80/88")
-                        st.info(f"✨ Calibre habilitado para: {fruta_sel}")
-                    else:
-                        calibre_ingresado = st.text_input("Calibre o Presentación (Opcional)", value="N/A")
-                with c2:
-                    cajas_ingreso = st.number_input("Cantidad de Cajas", min_value=1.0, value=100.0)
-                    costo_caja = st.number_input("Costo Unitario por Caja ($)", min_value=0.0, value=50.0)
-                    fecha_ing = st.date_input("Fecha de Ingreso", value=get_today_vz())
-
-                if st.form_submit_button("💾 Guardar Lote en Inventario"):
-                    if fruta_sel:
-                        conn = sqlite3.connect(DB_NAME)
-                        cursor = conn.cursor()
-                        calibre_clean = calibre_ingresado.strip().upper()
-                        fecha_f = format_date_str(fecha_ing)
-                        
-                        cursor.execute("""
-                            INSERT INTO inventario (lote, producto, calibre, stock_cajas, costo_unitario_caja, fecha_ingreso)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                        """, (lote_num.upper(), fruta_sel, calibre_clean, cajas_ingreso, costo_caja, fecha_f))
-
-                        cursor.execute("""
-                            INSERT INTO movimientos_inventario (lote, producto, calibre, tipo_movimiento, cantidad, motivo, fecha_movimiento, responsable)
-                            VALUES (?, ?, ?, 'ENTRADA', ?, 'Carga inicial a cámaras', ?, ?)
-                        """, (lote_num.upper(), fruta_sel, calibre_clean, cajas_ingreso, fecha_f, st.session_state.rol))
-
-                        conn.commit()
-                        conn.close()
-                        
-                        registrar_auditoria(st.session_state.usuario, st.session_state.rol, "INGRESO INVENTARIO", f"Carga permanente de {cajas_ingreso} cajas de {fruta_sel} ({calibre_clean}) Lote {lote_num}")
-                        st.success(f"¡Lote de {fruta_sel} con calibre '{calibre_clean}' cargado y guardado con éxito!")
-                        st.rerun()
-
-    with tab_inv3:
-        df_inv_del = get_inventario_cache()
-        if not df_inv_del.empty:
-            st.subheader("🗑️ Eliminar Registro de Inventario")
-            id_del_inv = st.selectbox("Seleccione ID de Inventario a Eliminar:", df_inv_del["id"].tolist())
-            if st.button("🗑️ Confirmar Eliminación de Lote"):
-                conn = sqlite3.connect(DB_NAME)
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM inventario WHERE id = ?", (int(id_del_inv),))
-                conn.commit()
-                conn.close()
-                st.success("¡Lote eliminado del sistema!")
-                st.rerun()
-
-# ---------------------------------------------------------
-# 3. GENERADOR DE PEDIDOS Y PRESUPUESTOS (INGRESO MANUAL)
-# ---------------------------------------------------------
-elif menu.startswith("3."):
-    st.title("🛒 Generador de Pedidos y Presupuestos (Ingreso Manual - Estilo Frumix)")
-    st.write("Ingresa de forma manual el número de presupuesto, datos del cliente, comercial y condiciones de pago.")
-
-    df_inv_db = get_inventario_cache()
-
-    with st.container():
-        st.subheader("📝 Datos Generales del Documento (Manuales)")
-        col_m1, col_m2 = st.columns(2)
-        with col_m1:
-            nro_presupuesto_manual = st.text_input("Número de Presupuesto / Pedido (Ej. S13385)", value="S13385")
-            cliente_manual = st.text_input("Nombre de la Empresa / Cliente", value="")
-            sucursal_manual = st.text_input("Sucursal / Dirección", value="")
-        with col_m2:
-            comercial_manual = st.text_input("Comercial / Asesor Asignado", value="")
-            dias_credito_manual = st.number_input("Condiciones de pago (Días de crédito)", min_value=0, value=21)
-            fecha_presupuesto = st.date_input("Fecha del Presupuesto", value=get_today_vz())
-
-    st.markdown("---")
-    st.subheader("📦 Agregar Productos al Carrito de Pedido (Prioridad FIFO)")
-
-    df_inv_disponible = df_inv_db[df_inv_db["stock_cajas"] > 0] if not df_inv_db.empty else pd.DataFrame()
-
-    if not df_inv_disponible.empty:
-        frutas_disponibles = df_inv_disponible["producto"].unique().tolist()
-        
-        if "carrito_pedido" not in st.session_state:
-            st.session_state.carrito_pedido = []
-
-        with st.form("form_agregar_item_pedido"):
-            c_p1, c_p2, c_p3, c_p4 = st.columns(4)
-            with c_p1:
-                fruta_ped = st.selectbox("1. Seleccionar Fruta", frutas_disponibles)
-            
-            calibres_disp_fruta = df_inv_disponible[df_inv_disponible["producto"] == fruta_ped]["calibre"].unique().tolist()
-            
-            with c_p2:
-                calibre_ped = st.selectbox("2. Seleccionar Calibre Disponible", calibres_disp_fruta)
-                
-            df_lotes_fifo = df_inv_disponible[(df_inv_disponible["producto"] == fruta_ped) & (df_inv_disponible["calibre"] == calibre_ped)].sort_values(by="fecha_ingreso", ascending=True)
-            row_inv_item = df_lotes_fifo.iloc[0]
-            
-            stock_disponible = row_inv_item["stock_cajas"]
-            costo_item = row_inv_item["costo_unitario_caja"]
-            lote_sugerido = row_inv_item["lote"]
-
-            with c_p3:
-                st.caption(f"Lote FIFO: {lote_sugerido} | Stock: **{stock_disponible} cajas**")
-                cajas_ped = st.number_input("3. Cantidad de Cajas", min_value=1.0, max_value=float(stock_disponible), value=1.0)
-            with c_p4:
-                precio_caja_ped = st.number_input("4. Precio por Caja ($)", min_value=0.0, value=float(costo_item * 1.3))
-
-            if st.form_submit_button("➕ Agregar al Carrito"):
-                subtotal = cajas_ped * precio_caja_ped
-                st.session_state.carrito_pedido.append({
-                    "inventario_id": int(row_inv_item["id"]),
-                    "lote": lote_sugerido,
-                    "producto": fruta_ped,
-                    "calibre": calibre_ped,
-                    "cajas": cajas_ped,
-                    "costo_unitario": costo_item,
-                    "precio_caja": precio_caja_ped,
-                    "subtotal": subtotal
-                })
-                st.success(f"¡Agregado: {cajas_ped} cajas de {fruta_ped} ({calibre_ped})!")
-                st.rerun()
-
-        if st.session_state.carrito_pedido:
-            st.markdown("### 🛒 Detalle del Pedido Actual")
-            df_cart = pd.DataFrame(st.session_state.carrito_pedido)
-            st.dataframe(df_cart[["producto", "calibre", "lote", "cajas", "precio_caja", "subtotal"]], use_container_width=True)
-
-            monto_total_ped = df_cart["subtotal"].sum()
-            st.markdown(f"### **Monto Total:** `${monto_total_ped:,.2f} USD`")
-
-            if st.button("💾 CONFIRMAR PEDIDO Y RESERVAR STOCK EN CÁMARAS"):
-                try:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("BEGIN TRANSACTION;")
-
-                    costo_total_ped = sum(item["cajas"] * item["costo_unitario"] for item in st.session_state.carrito_pedido)
-                    ganancia_ped = monto_total_ped - costo_total_ped
-                    fecha_p_fmt = format_date_str(fecha_presupuesto)
-
-                    cursor.execute("""
-                        INSERT INTO pedidos (nro_pedido, cliente, sucursal, realizado_por, atendido_por, recibido_por, datos_importantes, fecha_pedido, monto_total, costo_total, ganancia_estimada, estatus_despacho, detalle_json)
-                        VALUES (?, ?, ?, ?, ?, ?, 'Presupuesto B2B - Frumix', ?, ?, ?, ?, 'Reservado / En Espera', ?)
-                    """, (nro_presupuesto_manual, cliente_manual, sucursal_manual, st.session_state.rol, comercial_manual, "Cliente Final", fecha_p_fmt, monto_total_ped, costo_total_ped, ganancia_ped, json.dumps(st.session_state.carrito_pedido)))
-
-                    for item in st.session_state.carrito_pedido:
-                        cursor.execute("SELECT stock_cajas FROM inventario WHERE id = ?", (item["inventario_id"],))
-                        stk_act = cursor.fetchone()[0]
-                        nuevo_stk = max(0.0, stk_act - item["cajas"])
-                        
-                        cursor.execute("UPDATE inventario SET stock_cajas = ? WHERE id = ?", (nuevo_stk, item["inventario_id"]))
-
-                        cursor.execute("""
-                            INSERT INTO movimientos_inventario (lote, producto, calibre, tipo_movimiento, cantidad, motivo, fecha_movimiento, responsable)
-                            VALUES (?, ?, ?, 'RESERVA SALIDA', ?, ?, ?, ?)
-                        """, (item["lote"], item["producto"], item["calibre"], item["cajas"], f"Reserva Pedido #{nro_presupuesto_manual}", format_date_str(get_today_vz()), st.session_state.rol))
-
-                    conn.commit()
-                    conn.close()
-
-                    registrar_auditoria(st.session_state.usuario, st.session_state.rol, "REGISTRO PEDIDO", f"Presupuesto #{nro_presupuesto_manual} creado para {cliente_manual} por ${monto_total_ped:,.2f}")
-                    st.success(f"¡Presupuesto #{nro_presupuesto_manual} registrado con éxito y stock descontado!")
-                    st.session_state.carrito_pedido = []
-
-                except Exception as e:
-                    if 'conn' in locals():
-                        conn.rollback()
-                        conn.close()
-                    st.error(f"Error procesando la transacción: {e}")
-    else:
-        st.warning("No hay existencias disponibles en cámaras de frío.")
-
-# ---------------------------------------------------------
-# 4. COTIZADOR PRO (HISTORIAL, EDICIÓN POR CLIENTE Y CALIBRES)
-# ---------------------------------------------------------
-elif menu.startswith("4."):
-    st.title("📄 Cotizador B2B Profesional - Historial y Edición de Cotizaciones")
-    st.write("Crea, guarda, consulta y **edita fácilmente** cotizaciones anteriores por cliente.")
-
-    conn = sqlite3.connect(DB_NAME)
-    df_cot_items = pd.read_sql("SELECT * FROM cotizador_items", conn) if "cotizador_items" in [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()] else pd.DataFrame()
-    df_cli_cot = pd.read_sql("SELECT * FROM clientes_cotizaciones", conn)
-    df_cot_guardadas = pd.read_sql("SELECT * FROM cotizaciones_guardadas", conn)
-    conn.close()
-
-    if df_cot_items.empty:
-        items_iniciales = [
-            ("MANZANA GALA", "125-113-88-80", 19.0, 59.66, 1),
-            ("MANZANA ROJA", "125-113-100-88-80", 19.0, 72.01, 2),
-            ("MANZANA VERDE", "113-100-88", 19.0, 79.04, 3),
-            ("MANZANA AMARILLA (americana)", "-", 18.0, 0.00, 4),
-            ("MANZANA PINK LADY", "125-113-100", 18.5, 58.09, 5),
-            ("PERA VERDE", "100", 18.0, 59.94, 6),
-            ("PERA COSCIA", "40-44", 10.0, 0.00, 7),
-            ("PERA FORELLE", "G", 9.0, 0.00, 8),
-            ("UVA RED GLOBE", "Jumbo", 8.2, 65.02, 9),
-            ("UVA VERDE S/SEMILLA", "Doble Jumbo", 8.2, 50.00, 10),
-            ("UVA NEGRA S/SEMILLA", "-", 7.3, 0.00, 11),
-            ("CIRUELA IMPORTADA", "Grande", 9.0, 70.02, 12),
-            ("KIWI VERDE", "-", 10.0, 60.00, 13),
-            ("KIWI AMARILLO", "-", 9.0, 0.00, 14),
-            ("GRANADA", "-", 3.8, 0.00, 15),
-            ("CEREZA", "-", 2.5, 0.00, 16),
-            ("CEREZA (Jumbo)", "Jumbo", 5.0, 0.00, 17),
-            ("ARANDANOS", "-", 0.125, 4.00, 18),
-            ("NARANJAS IMPORTADAS", "-", 15.0, 66.00, 19),
-            ("TANGELO", "-", 9.5, 0.00, 20),
-            ("MANDARINAS IMPORTADAS", "-", 9.5, 55.00, 21),
-            ("POMELO", "-", 14.5, 0.00, 22),
-            ("PITAHAYA ROJA", "-", 1.0, 0.00, 23),
-            ("PITAHAYA AMARILLA", "-", 1.0, 0.00, 24),
-            ("NECTARINA", "-", 9.0, 0.00, 25),
-            ("LIMÓN AMARILLO (Importado)", "-", 16.0, 0.00, 26)
-        ]
-        conn = sqlite3.connect(DB_NAME)
-        cursor = conn.cursor()
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS cotizador_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                descripcion TEXT,
-                calibre_sugerido TEXT,
-                empaque_kg REAL,
-                precio_caja REAL,
-                orden INTEGER
-            )
-        """)
-        for desc, cal_sug, emp, prec, ord_n in items_iniciales:
-            cursor.execute("INSERT INTO cotizador_items (descripcion, calibre_sugerido, empaque_kg, precio_caja, orden) VALUES (?, ?, ?, ?, ?)", (desc, cal_sug, emp, prec, ord_n))
-        conn.commit()
-        conn.close()
-        
-        conn = sqlite3.connect(DB_NAME)
-        df_cot_items = pd.read_sql("SELECT * FROM cotizador_items", conn)
-        conn.close()
-
-    tab_cot_gen, tab_cot_hist, tab_cot_dest = st.tabs(["📄 Nueva Cotización / Editor", "📂 Historial y Edición de Cotizaciones Guardadas", "👥 Gestionar Destinatarios"])
-
-    with tab_cot_dest:
-        with st.form("form_add_cot_cli"):
-            st.subheader("Registrar Cliente / Destinatario Frecuente")
-            nombre_cot = st.text_input("Nombre del Cliente, Prospecto o Asesor Solicitante")
-            empresa_cot = st.text_input("Empresa o Referencia")
-            obs_cot = st.text_input("Observación")
-            if st.form_submit_button("Guardar Destinatario"):
-                if nombre_cot:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("INSERT INTO clientes_cotizaciones (nombre_cliente_o_asesor, empresa, observacion) VALUES (?, ?, ?)", (nombre_cot, empresa_cot, obs_cot))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Destinatario guardado permanentemente!")
-                    st.rerun()
-
-    if not df_cli_cot.empty:
-        lista_dest_cot = (df_cli_cot["nombre_cliente_o_asesor"] + " (" + df_cli_cot["empresa"] + ")").tolist()
-    else:
-        lista_dest_cot = ["Cliente General / Mostrador"]
-
-    with tab_cot_gen:
-        st.subheader("📝 Configuración de la Cotización")
-        c_cg1, c_cg2, c_cg3 = st.columns(3)
-        with c_cg1:
-            nro_cot_input = st.text_input("Número de Cotización", value=f"COT-{get_now_vz().strftime('%Y%m%d')}-01")
-        with c_cg2:
-            dest_sel = st.selectbox("Seleccionar Destinatario / Cliente", lista_dest_cot)
-        with c_cg3:
-            vig_sel = st.date_input("Validez de la cotización:", value=get_today_vz() + timedelta(days=7))
-
-        st.markdown("---")
-        st.subheader("📋 Tabla de Precios, Calibres & Edición")
-        st.info("💡 Edita los valores directamente. Haz clic en **Guardar Cotización en el Sistema** para conservarla permanentemente.")
-
-        df_editor_v = df_cot_items[["id", "orden", "descripcion", "calibre_sugerido", "empaque_kg", "precio_caja"]].sort_values(by="orden").copy()
-        df_editor_v.columns = ["ID", "ORDEN", "DESCRIPCIÓN", "CALIBRE A MOSTRAR", "EMPAQUE/KG", "PRECIO CAJA ($)"]
-
-        df_editado_venta = st.data_editor(df_editor_v, use_container_width=True, key="cotizador_tabla_maestra_v47", num_rows="dynamic")
-
-        fecha_cot_fmt = format_date_str(get_today_vz())
-        validez_fmt = format_date_str(vig_sel)
-
-        c_bt1, c_bt2 = st.columns(2)
-        with c_bt1:
-            if st.button("💾 Guardar Cotización en el Sistema (Permanente)"):
-                try:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    
-                    for _, r in df_editado_venta.iterrows():
-                        cursor.execute("""
-                            UPDATE cotizador_items 
-                            SET orden = ?, descripcion = ?, calibre_sugerido = ?, empaque_kg = ?, precio_caja = ?
-                            WHERE id = ?
-                        """, (int(r["ORDEN"]), str(r["DESCRIPCIÓN"]).upper(), str(r["CALIBRE A MOSTRAR"]), float(r["EMPAQUE/KG"]), float(r["PRECIO CAJA ($)"]), int(r["ID"])))
-
-                    detalle_snapshot = df_editado_venta.to_dict(orient="records")
-                    cursor.execute("""
-                        INSERT INTO cotizaciones_guardadas (nro_cotizacion, cliente, fecha_cotizacion, validez, detalle_json)
-                        VALUES (?, ?, ?, ?, ?)
-                    """, (nro_cot_input.upper(), dest_sel, fecha_cot_fmt, validez_fmt, json.dumps(detalle_snapshot)))
-
-                    conn.commit()
-                    conn.close()
-                    st.success(f"¡Cotización {nro_cot_input} guardada con éxito en el historial del cliente!")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"Error al guardar: {e}")
-
-        with c_bt2:
-            if st.button("📥 Generar Documento HTML de la Cotización"):
-                logo_url = "https://raw.githubusercontent.com/vcaro2824-del/FrumixCRM/main/IMG-20261016-WA0072~3.jpg"
-                html_doc = f"""
-                <html>
-                <head>
-                    <meta charset="utf-8">
-                    <title>Cotización {nro_cot_input} - Frumix C.A.</title>
-                    <style>
-                        body {{ font-family: Arial, sans-serif; font-size: 12px; margin: 30px; color: #111; text-align: left; }}
-                        .header {{ display: flex; justify-content: space-between; border-bottom: 3px solid #6B8E23; padding-bottom: 15px; align-items: center; text-align: left; }}
-                        .logo {{ max-height: 80px; width: auto; }}
-                        .intro-text {{ margin-top: 22px; font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #222; text-align: left; }}
-                        h3 {{ font-family: Arial, sans-serif; font-size: 14px; text-align: left; margin-top: 25px; }}
-                        table {{ width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; }}
-                        th, td {{ border: 1px solid #bbb; padding: 10px 12px; text-align: left; font-family: Arial, sans-serif; font-size: 12px; }}
-                        th {{ background-color: #f2f2f2; font-weight: bold; text-align: left; }}
-                        p {{ font-family: Arial, sans-serif; font-size: 12px; text-align: left; }}
-                        .signature-container {{ margin-top: 35px; width: 100%; text-align: center; }}
-                        .signature {{ font-family: Arial, sans-serif; font-size: 12px; font-weight: bold; color: #111; display: inline-block; text-align: center; line-height: 1.5; }}
-                    </style>
-                </head>
-                <body>
-                    <div class="header">
-                        <div>
-                            <img src="{logo_url}" class="logo" alt="Logo Frumix C.A.">
-                            <div style="font-size: 15px; color: #333; margin-top: 5px; font-weight: bold;">RIF: J-40985632-1 | Caracas, Venezuela</div>
-                        </div>
-                        <div style="text-align: right; font-size: 12px;">
-                            <strong>Cotización:</strong> {nro_cot_input}<br>
-                            <strong>Fecha:</strong> {fecha_cot_fmt}<br>
-                            <strong>Destinatario:</strong> {dest_sel}
-                        </div>
-                    </div>
-                    
-                    <div class="intro-text">
-                        A continuación encontrará nuestra lista oficial de precios y los calibres disponibles actualmente en cámaras de frío. Nuestra alianza con los mejores productos de frutas frescas a nivel mundial garantiza la calidad y buen servicio que nos caracteriza.
-                    </div>
-
-                    <h3>Cotización Comercial Oficial & Calibres</h3>
-                    <table>
-                        <tr>
-                            <th>Descripción</th>
-                            <th>Presentación (KG)</th>
-                            <th>Calibre</th>
-                            <th>Precio $ X Caja</th>
-                            <th>Precio $ X Kilo</th>
-                        </tr>
-                """
-                for _, r in df_editado_venta.iterrows():
-                    p_kg = round(r['PRECIO CAJA ($)'] / r['EMPAQUE/KG'], 2) if r['EMPAQUE/KG'] > 0 else 0.0
-                    html_doc += f"<tr><td>{r['DESCRIPCIÓN']}</td><td>{r['EMPAQUE/KG']}</td><td><strong>{r['CALIBRE A MOSTRAR']}</strong></td><td>${r['PRECIO CAJA ($)']:.2f}</td><td>${p_kg:.2f}</td></tr>"
-                    
-                html_doc += f"""
-                    </table>
-                    <br>
-                    <p><strong>Condiciones Comerciales:</strong> Sujeto a disponibilidad en cámaras de frío. Validez de precios hasta {validez_fmt}.</p>
-                    <div class="signature-container">
-                        <div class="signature">
-                            Atentamente;<br>
-                            Gcia. De Ventas<br>
-                            FRUMIX C.A.
-                        </div>
-                    </div>
-                </body>
-                </html>
-                """
-                st.download_button(
-                    label="📥 Descargar Archivo HTML de Cotización",
-                    data=html_doc,
-                    file_name=f"Cotizacion_{nro_cot_input}.html",
-                    mime="text/html"
-                )
-
-    with tab_cot_hist:
-        st.subheader("📂 Historial y Edición de Cotizaciones Guardadas")
-        if not df_cot_guardadas.empty:
-            st.dataframe(df_cot_guardadas[["id", "nro_cotizacion", "cliente", "fecha_cotizacion", "validez"]], use_container_width=True)
-            
-            st.markdown("---")
-            st.subheader("✏️ Consultar, Editar o Eliminar Cotización Guardada")
-            id_cot_sel = st.selectbox("Seleccione ID de la Cotización a Gestionar:", df_cot_guardadas["id"].tolist(), key="sel_hist_cot_edit")
-            row_cot_h = df_cot_guardadas[df_cot_guardadas["id"] == id_cot_sel].iloc[0]
-            
-            st.info(f"Editando cotización **{row_cot_h['nro_cotizacion']}** para **{row_cot_h['cliente']}**")
-            
-            detalle_cargado = json.loads(row_cot_h["detalle_json"])
-            df_hist_editable = pd.DataFrame(detalle_cargado)
-            
-            df_hist_mod = st.data_editor(df_hist_editable, use_container_width=True, key=f"editor_hist_cot_{id_cot_sel}")
-
-            c_he1, c_he2, c_he3 = st.columns(3)
-            with c_he1:
-                if st.button("💾 Actualizar / Guardar Cambios de esta Cotización"):
-                    try:
-                        conn = sqlite3.connect(DB_NAME)
-                        cursor = conn.cursor()
-                        nuevo_json_str = json.dumps(df_hist_mod.to_dict(orient="records"))
-                        cursor.execute("UPDATE cotizaciones_guardadas SET detalle_json = ? WHERE id = ?", (nuevo_json_str, int(id_cot_sel)))
-                        conn.commit()
-                        conn.close()
-                        st.success("¡Cotización actualizada con éxito en el historial!")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Error al actualizar: {e}")
-
-            with c_he2:
-                if st.button("📥 Descargar esta Cotización en HTML"):
-                    logo_url = "https://raw.githubusercontent.com/vcaro2824-del/FrumixCRM/main/IMG-20261016-WA0072~3.jpg"
-                    html_doc_h = f"""
-                    <html>
-                    <head>
-                        <meta charset="utf-8">
-                        <title>Cotización {row_cot_h['nro_cotizacion']} - Frumix C.A.</title>
-                        <style>
-                            body {{ font-family: Arial, sans-serif; font-size: 12px; margin: 30px; color: #111; text-align: left; }}
-                            .header {{ display: flex; justify-content: space-between; border-bottom: 3px solid #6B8E23; padding-bottom: 15px; align-items: center; text-align: left; }}
-                            .logo {{ max-height: 80px; width: auto; }}
-                            .intro-text {{ margin-top: 22px; font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; color: #222; text-align: left; }}
-                            h3 {{ font-family: Arial, sans-serif; font-size: 14px; text-align: left; margin-top: 25px; }}
-                            table {{ width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; }}
-                            th, td {{ border: 1px solid #bbb; padding: 10px 12px; text-align: left; font-family: Arial, sans-serif; font-size: 12px; }}
-                            th {{ background-color: #f2f2f2; font-weight: bold; text-align: left; }}
-                            p {{ font-family: Arial, sans-serif; font-size: 12px; text-align: left; }}
-                            .signature-container {{ margin-top: 35px; width: 100%; text-align: center; }}
-                            .signature {{ font-family: Arial, sans-serif; font-size: 12px; font-weight: bold; color: #111; display: inline-block; text-align: center; line-height: 1.5; }}
-                        </style>
-                    </head>
-                    <body>
-                        <div class="header">
-                            <div>
-                                <img src="{logo_url}" class="logo" alt="Logo Frumix C.A.">
-                                <div style="font-size: 15px; color: #333; margin-top: 5px; font-weight: bold;">RIF: J-40985632-1 | Caracas, Venezuela</div>
-                            </div>
-                            <div style="text-align: right; font-size: 12px;">
-                                <strong>Cotización:</strong> {row_cot_h['nro_cotizacion']}<br>
-                                <strong>Fecha:</strong> {format_date_str(row_cot_h['fecha_cotizacion'])}<br>
-                                <strong>Destinatario:</strong> {row_cot_h['cliente']}
-                            </div>
-                        </div>
-                        
-                        <div class="intro-text">
-                            A continuación encontrará nuestra lista oficial de precios y los calibres disponibles actualmente en cámaras de frío. Nuestra alianza con los mejores productos de frutas frescas a nivel mundial garantiza la calidad y buen servicio que nos caracteriza.
-                        </div>
-
-                        <h3>Cotización Comercial Oficial & Calibres</h3>
-                        <table>
-                            <tr>
-                                <th>Descripción</th>
-                                <th>Presentación (KG)</th>
-                                <th>Calibre</th>
-                                <th>Precio $ X Caja</th>
-                                <th>Precio $ X Kilo</th>
-                            </tr>
-                    """
-                    for r in df_hist_mod.to_dict(orient="records"):
-                        p_kg = round(r['PRECIO CAJA ($)'] / r['EMPAQUE/KG'], 2) if r['EMPAQUE/KG'] > 0 else 0.0
-                        html_doc_h += f"<tr><td>{r['DESCRIPCIÓN']}</td><td>{r['EMPAQUE/KG']}</td><td><strong>{r['CALIBRE A MOSTRAR']}</strong></td><td>${r['PRECIO CAJA ($)']:.2f}</td><td>${p_kg:.2f}</td></tr>"
-                        
-                    html_doc_h += f"""
-                        </table>
-                        <br>
-                        <p><strong>Condiciones Comerciales:</strong> Sujeto a disponibilidad en cámaras de frío. Validez hasta {format_date_str(row_cot_h['validez'])}.</p>
-                        <div class="signature-container">
-                            <div class="signature">
-                                Atentamente;<br>
-                                Gcia. De Ventas<br>
-                                FRUMIX C.A.
-                            </div>
-                        </div>
-                    </body>
-                    </html>
-                    """
-                    st.download_button(
-                        label="📥 Descargar HTML Actualizado",
-                        data=html_doc_h,
-                        file_name=f"Cotizacion_{row_cot_h['nro_cotizacion']}.html",
-                        mime="text/html",
-                        key="btn_dl_hist_mod"
-                    )
-
-            with c_he3:
-                if st.button("🗑️ Eliminar Cotización Guardada"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("DELETE FROM cotizaciones_guardadas WHERE id = ?", (int(id_cot_sel),))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Cotización eliminada del historial!")
-                    st.rerun()
-        else:
-            st.info("No hay cotizaciones guardadas en el historial todavía.")
-
-# ---------------------------------------------------------
-# 5. REGISTRO MANUAL DE FACTURACIÓN & CXC
-# ---------------------------------------------------------
-elif menu.startswith("5."):
-    st.title("📋 Registro Manual de Facturación e Ingreso (Estilo Frumix)")
-    st.write("Emite facturas comerciales de manera manual con la misma estructura oficial de datos.")
-
-    with st.form("form_factura_manual_estilo"):
-        st.subheader("📝 Datos de Facturación (Manuales)")
-        c_f1, c_f2 = st.columns(2)
-        with c_f1:
-            nro_factura_m = st.text_input("Nro. de Factura Oficial (Ej. FAC-00201)", value="FAC-")
-            cliente_fac_m = st.text_input("Empresa / Cliente Matriz", value="")
-            sucursal_fac_m = st.text_input("Sucursal / Dirección de Facturación", value="")
-        with c_f2:
-            comercial_fac_m = st.text_input("Comercial Asignado", value="")
-            monto_fac_m = st.number_input("Monto Total de la Factura ($)", min_value=1.0, value=1000.0)
-            dias_venc_m = st.number_input("Días de Crédito Otorgados", min_value=1, value=21)
-            fecha_em_m = st.date_input("Fecha de Emisión", value=get_today_vz())
-
-        if st.form_submit_button("💾 Registrar Factura y Activar Cuenta por Cobrar"):
-            if nro_factura_m:
-                fecha_venc_calc = fecha_em_m + timedelta(days=int(dias_venc_m))
-                fecha_em_fmt = format_date_str(fecha_em_m)
-                fecha_venc_fmt = format_date_str(fecha_venc_calc)
-
-                conn = sqlite3.connect(DB_NAME)
-                cursor = conn.cursor()
-                cursor.execute("""
-                    INSERT INTO cobranza (nro_factura, cliente, fecha_emision, fecha_vencimiento, monto_factura, monto_pagado, estatus_pago)
-                    VALUES (?, ?, ?, ?, ?, 0.0, 'Pendiente')
-                """, (nro_factura_m.upper(), cliente_fac_m, fecha_em_fmt, fecha_venc_fmt, monto_fac_m))
-                conn.commit()
-                conn.close()
-
-                registrar_auditoria(st.session_state.usuario, st.session_state.rol, "REGISTRO FACTURA", f"Factura {nro_factura_m} por ${monto_fac_m:,.2f} para {cliente_fac_m}")
-                st.success(f"¡Factura {nro_factura_m} registrada con éxito en Cuentas por Cobrar!")
-                
-                logo_url = "https://raw.githubusercontent.com/vcaro2824-del/FrumixCRM/main/IMG-20261016-WA0072~3.jpg"
-                html_factura = f"""
-                <html>
-                <head>
-                    <meta charset="utf-8">
-                    <title>Factura #{nro_factura_m} - Frumix C.A.</title>
-                    <style>
-                        body {{ font-family: Arial, sans-serif; font-size: 13px; margin: 30px; color: #111; text-align: left; }}
-                        .header {{ display: flex; justify-content: space-between; border-bottom: 3px solid #6B8E23; padding-bottom: 15px; align-items: center; text-align: left; }}
-                        .logo {{ max-height: 75px; width: auto; }}
-                        .info-box {{ margin-top: 20px; display: flex; justify-content: space-between; line-height: 1.5; text-align: left; }}
-                        h2 {{ color: #222; margin-top: 25px; text-align: left; }}
-                        table {{ width: 100%; border-collapse: collapse; margin-top: 20px; text-align: left; }}
-                        th, td {{ border: 1px solid #bbb; padding: 10px 12px; text-align: left; font-family: Arial, sans-serif; }}
-                        th {{ background-color: #f2f2f2; font-weight: bold; text-align: left; }}
-                        .footer-cond {{ margin-top: 30px; font-weight: bold; font-size: 12px; text-align: left; }}
-                    </style>
-                </head>
-                <body>
-                    <div class="header">
-                        <div>
-                            <img src="{logo_url}" class="logo" alt="Logo Frumix">
-                            <div style="font-size: 15px; color: #333; margin-top: 4px; font-weight: bold;">RIF: J-40985632-1 | Caracas, Venezuela</div>
-                        </div>
-                        <div style="text-align: right; font-size: 12px;">
-                            <strong>Fecha de Emisión:</strong> {fecha_em_fmt}<br>
-                            <strong>Vencimiento:</strong> {fecha_venc_fmt}
-                        </div>
-                    </div>
-                    
-                    <div class="info-box">
-                        <div>
-                            <strong>CLIENTE:</strong> {cliente_fac_m}<br>
-                            <strong>DIRECCIÓN:</strong> {sucursal_fac_m}<br>
-                        </div>
-                        <div style="text-align: right;">
-                            <strong>Comercial:</strong> {comercial_fac_m}<br>
-                            <strong>Condiciones de Pago:</strong> {dias_venc_m} días
-                        </div>
-                    </div>
-
-                    <h2>Factura # {nro_factura_m}</h2>
-                    <table>
-                        <tr>
-                            <th>Descripción del Documento / Servicio</th>
-                            <th style="text-align: right;">Monto Total ($)</th>
-                        </tr>
-                        <tr>
-                            <td>Facturación Comercial B2B - Frumix C.A.</td>
-                            <td style="text-align: right;">${monto_fac_m:,.2f} USD</td>
-                        </tr>
-                    </table>
-                    <div class="footer-cond">
-                        <p>Estatus: Pendiente de Pago</p>
-                    </div>
-                </body>
-                </html>
-                """
-                st.download_button(
-                    label="📥 Descargar Documento de Factura Oficial HTML",
-                    data=html_factura,
-                    file_name=f"Factura_{nro_factura_m}.html",
-                    mime="text/html"
-                )
-
-# ---------------------------------------------------------
-# 6. CATÁLOGO DE PRODUCTOS (CALIBRE OPCIONAL)
-# ---------------------------------------------------------
-elif menu.startswith("6."):
-    st.title("🍓 Catálogo Oficial de Productos - Calibre Opcional")
-    st.write("Define tus productos indicando si manejan calibre o si se venden a granel/empaque directo.")
-
-    tab_p1, tab_p2, tab_p3 = st.tabs(["📋 Catálogo Actual", "✏️ Editar Producto", "➕ Registrar Nuevo Producto"])
-
-    with tab_p1:
-        df_cat = get_catalogo_cache()
-        if not df_cat.empty:
-            st.dataframe(df_cat, use_container_width=True)
-            
-            csv_cat = df_cat.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Catálogo en Excel (CSV)", csv_cat, "catalogo_frumix.csv", "text/csv")
-
-            st.markdown("---")
-            id_p_del = st.selectbox("Seleccione ID de producto a eliminar:", df_cat["id"].tolist())
-            if st.button("🗑️ Eliminar Producto"):
-                conn = sqlite3.connect(DB_NAME)
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM matriz_precios WHERE id = ?", (int(id_p_del),))
-                conn.commit()
-                conn.close()
-                st.success("¡Producto eliminado!")
-                st.rerun()
-        else:
-            st.info("Catálogo vacío.")
-
-    with tab_p2:
-        df_cat_ed = get_catalogo_cache()
-        if not df_cat_ed.empty:
-            id_ce = st.selectbox("Seleccionar ID para Editar:", df_cat_ed["id"].tolist(), key="ed_p_cat")
-            row_ce = df_cat_ed[df_cat_ed["id"] == id_ce].iloc[0]
-
-            with st.form("form_edit_prod"):
-                ec_cod = st.text_input("Código", value=row_ce["codigo"])
-                ec_desc = st.text_input("Descripción", value=row_ce["descripcion"])
-                
-                cal_opc = ["Sí", "No"]
-                idx_c = cal_opc.index(row_ce["maneja_calibre"]) if row_ce["maneja_calibre"] in cal_opc else 0
-                ec_maneja = st.selectbox("¿Maneja Calibre?", cal_opc, index=idx_c)
-                
-                cal_calidad = ["Premium", "Con detalle", "A granel"]
-                idx_q = cal_calidad.index(row_ce["clasificacion_calidad"]) if row_ce["clasificacion_calidad"] in cal_calidad else 0
-                ec_calidad = st.selectbox("Calidad", cal_calidad, index=idx_q)
-
-                ec_emp = st.number_input("Empaque (Kg)", min_value=0.01, value=float(row_ce["empaque_kg"]))
-                ec_cos = st.number_input("Costo Caja ($)", min_value=0.0, value=float(row_ce["costo_caja"]))
-                ec_pre = st.number_input("Precio Caja ($)", min_value=0.0, value=float(row_ce["precio_caja"]))
-
-                if st.form_submit_button("💾 Guardar Cambios"):
-                    p_kg = round(ec_pre / ec_emp, 2) if ec_emp > 0 else 0.0
-                    mrg = round(((ec_pre - ec_cos) / ec_pre * 100), 1) if ec_pre > 0 else 0.0
-                    
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        UPDATE matriz_precios 
-                        SET codigo = ?, descripcion = ?, maneja_calibre = ?, clasificacion_calidad = ?, empaque_kg = ?, costo_caja = ?, precio_caja = ?, precio_kg = ?, margen_pct = ?
-                        WHERE id = ?
-                    """, (ec_cod, ec_desc.upper(), ec_maneja, ec_calidad, ec_emp, ec_cos, ec_pre, p_kg, mrg, int(id_ce)))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Producto actualizado y guardado!")
-                    st.rerun()
-
-    with tab_p3:
-        with st.form("form_nuevo_prod"):
-            np_cod = st.text_input("Código (Ej. 759105)")
-            np_desc = st.text_input("Descripción de la Fruta")
-            np_maneja = st.selectbox("¿Maneja Calibre?", ["Sí", "No"])
-            np_calidad = st.selectbox("Calidad", ["Premium", "Con detalle", "A granel"])
-            np_emp = st.number_input("Empaque en Kg por Caja", min_value=0.01, value=19.0)
-            np_cos = st.number_input("Costo por Caja ($)", min_value=0.0, value=45.0)
-            np_pre = st.number_input("Precio por Caja ($)", min_value=0.0, value=65.0)
-
-            if st.form_submit_button("Guardar Nuevo Producto"):
-                if np_cod and np_desc:
-                    p_kg = round(np_pre / np_emp, 2) if np_emp > 0 else 0.0
-                    mrg = round(((np_pre - np_cos) / np_pre * 100), 1) if np_pre > 0 else 0.0
-                    
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        INSERT INTO matriz_precios (codigo, barra, descripcion, maneja_calibre, clasificacion_calidad, empaque_kg, costo_caja, precio_caja, precio_kg, margen_pct)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (np_cod, np_cod, np_desc.upper(), np_maneja, np_calidad, np_emp, np_cos, np_pre, p_kg, mrg))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Producto creado y guardado!")
-                    st.rerun()
-
-# ---------------------------------------------------------
-# 7. KARDEX & TRAZABILIDAD DE LOTES (FIFO)
-# ---------------------------------------------------------
-elif menu.startswith("7."):
-    st.title("🔄 Kardex Diario y Trazabilidad de Lotes (Regla FIFO)")
-    conn = sqlite3.connect(DB_NAME)
-    df_kardex = pd.read_sql("SELECT * FROM movimientos_inventario ORDER BY id DESC", conn)
-    conn.close()
-
-    if not df_kardex.empty:
-        st.dataframe(df_kardex, use_container_width=True)
-        csv_k = df_kardex.to_csv(index=False).encode('utf-8')
-        st.download_button("📥 Descargar Kardex en Excel (CSV)", csv_k, "kardex_frumix.csv", "text/csv")
-    else:
-        st.info("No hay movimientos en el kardex.")
-
-# ---------------------------------------------------------
-# 8. CARTERA OFICIAL DE CLIENTES (PERMANENTE Y EDITABLE)
-# ---------------------------------------------------------
-elif menu.startswith("8."):
-    st.title("🏢 Cartera Oficial de Clientes (Manual, Editable y con Sucursales)")
-    st.write("Tu directorio oficial de clientes guardado permanentemente en el sistema.")
-
-    tab_c1, tab_c2, tab_c3 = st.tabs(["📋 Directorio Oficial", "✏️ Editar Sucursal / Cliente", "➕ Registrar Cliente o Sucursal"])
-
-    with tab_c1:
-        df_cli = get_clientes_cache()
-        if not df_cli.empty:
-            st.dataframe(df_cli, use_container_width=True)
-            
-            csv_cli = df_cli.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Cartera de Clientes en Excel (CSV)", csv_cli, "clientes_frumix.csv", "text/csv")
-
-            st.markdown("---")
-            id_cli_del = st.selectbox("Seleccione ID de registro a eliminar:", df_cli["id"].tolist())
-            if st.button("🗑️ Eliminar Sucursal"):
-                conn = sqlite3.connect(DB_NAME)
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM clientes WHERE id = ?", (int(id_cli_del),))
-                conn.commit()
-                conn.close()
-                st.success("¡Sucursal eliminada de la cartera!")
-                st.rerun()
-        else:
-            st.info("Tu cartera de clientes está vacía.")
-
-    with tab_c2:
-        df_cli_ed = get_clientes_cache()
-        if not df_cli_ed.empty:
-            id_edc = st.selectbox("Seleccione ID de Cliente para Editar:", df_cli_ed["id"].tolist(), key="ed_cli_c")
-            row_ec = df_cli_ed[df_cli_ed["id"] == id_edc].iloc[0]
-
-            with st.form("form_edit_cliente_oficial"):
-                eo_matriz = st.text_input("Empresa Matriz", value=row_ec["matriz"])
-                eo_suc = st.text_input("Sucursal", value=row_ec["sucursal"])
-                eo_seg = st.selectbox("Segmento", ["Supermercados", "Mayorista", "Minimarket", "HORECA", "Comercial"], index=0)
-                eo_tarifa = st.selectbox("Tarifa", ["Tarifa A (Comprador regular)", "Tarifa B (Comprador medio)", "Tarifa C (Comprador esporádico)"])
-                eo_dupla = st.selectbox("Dupla Comercial", ["Ladimir (Occidente)", "Tufic (Capital)", "Wilmer (Oriente)"])
-                eo_tel = st.text_input("Teléfono", value=row_ec["telefono"])
-                eo_cont = st.text_input("Contacto", value=row_ec["contacto"])
-                eo_dias = st.number_input("Días de Crédito", min_value=1, value=int(row_ec["limite_credito_dias"]))
-                eo_monto = st.number_input("Límite de Crédito ($)", min_value=0.0, value=float(row_ec["limite_credito_dolares"]))
-
-                if st.form_submit_button("💾 Guardar Cambios"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        UPDATE clientes 
-                        SET matriz = ?, sucursal = ?, segmento = ?, tarifa = ?, dupla = ?, telefono = ?, contacto = ?, limite_credito_dias = ?, limite_credito_dolares = ?
-                        WHERE id = ?
-                    """, (eo_matriz.upper(), eo_suc.upper(), eo_seg, eo_tarifa, eo_dupla, eo_tel, eo_cont, int(eo_dias), eo_monto, int(id_edc)))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Cliente actualizado y guardado permanentemente!")
-                    st.rerun()
-
-    with tab_c3:
-        with st.form("form_nuevo_cliente_manual"):
-            st.subheader("Añadir Nueva Empresa Matriz o Sucursal")
-            nc_mat = st.text_input("Empresa Matriz (Ej. CENTRAL MADERENSE)")
-            nc_suc = st.text_input("Nombre de la Sucursal (Ej. Sucursal Este / Principal)")
-            nc_seg = st.selectbox("Segmento", ["Supermercados", "Mayorista", "Minimarket", "HORECA", "Comercial"])
-            nc_tarifa = st.selectbox("Tarifa Oficial", ["Tarifa A (Comprador regular)", "Tarifa B (Comprador medio)", "Tarifa C (Comprador esporádico)"])
-            nc_dupla = st.selectbox("Dupla Asignada", ["Ladimir (Occidente)", "Tufic (Capital)", "Wilmer (Oriente)"])
-            nc_tel = st.text_input("Teléfono", value="+58 412-")
-            nc_cont = st.text_input("Persona de Contacto / Comprador")
-            nc_dias = st.number_input("Días de Crédito", min_value=1, value=15)
-            nc_monto = st.number_input("Límite de Crédito ($)", min_value=0.0, value=15000.0)
-
-            if st.form_submit_button("💾 Guardar Permanentemente en Cartera de Clientes"):
-                if nc_mat and nc_suc:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        INSERT INTO clientes (matriz, sucursal, segmento, tarifa, dupla, telefono, contacto, limite_credito_dias, limite_credito_dolares, ultimo_pedido)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, (nc_mat.upper(), nc_suc.upper(), nc_seg, nc_tarifa, nc_dupla, nc_tel, nc_cont, int(nc_dias), nc_monto, format_date_str(get_today_vz())))
-                    conn.commit()
-                    conn.close()
-                    
-                    registrar_auditoria(st.session_state.usuario, st.session_state.rol, "NUEVO CLIENTE", f"Se registró a {nc_mat} - {nc_suc} en BD permanente.")
-                    st.success("¡Cliente y sucursal guardados con éxito y de forma permanente!")
-                    st.rerun()
-                else:
-                    st.error("Por favor complete Matriz y Sucursal.")
-
-# ---------------------------------------------------------
-# 9. HISTORIAL DE COMPRAS DE CLIENTES
-# ---------------------------------------------------------
-elif menu.startswith("9."):
-    st.title("🛍️ Historial de Compras de Clientes")
-    df_cli_h = get_clientes_cache()
-    if not df_cli_h.empty:
-        lista_mat_hist = df_cli_h["matriz"].unique().tolist()
-        cliente_sel_hist = st.selectbox("Seleccionar Empresa Matriz:", lista_mat_hist)
-
-        conn = sqlite3.connect(DB_NAME)
-        df_ped_hist = pd.read_sql("SELECT * FROM pedidos WHERE cliente = ?", conn, params=(cliente_sel_hist,))
-        conn.close()
-
-        if not df_ped_hist.empty:
-            st.dataframe(df_ped_hist[["nro_pedido", "sucursal", "fecha_pedido", "monto_total", "atendido_por", "estatus_despacho"]], use_container_width=True)
-        else:
-            st.info(f"El cliente {cliente_sel_hist} no registra compras previas.")
-    else:
-        st.info("No hay clientes en la cartera.")
-
-# ---------------------------------------------------------
-# 10. MÉTRICAS Y REPORTES
-# ---------------------------------------------------------
-elif menu.startswith("10."):
-    st.title("📈 Métricas y Reportes Comerciales")
-    conn = sqlite3.connect(DB_NAME)
-    df_p = pd.read_sql("SELECT * FROM pedidos", conn)
-    conn.close()
-    if not df_p.empty:
-        st.dataframe(df_p, use_container_width=True)
-        csv_rep = df_p.to_csv(index=False).encode('utf-8')
-        st.download_button("📥 Descargar Reporte en Excel (CSV)", csv_rep, "reporte_ventas.csv", "text/csv")
-    else:
-        st.info("No hay pedidos registrados.")
-
-# ---------------------------------------------------------
-# 11. EMBUDO DE VENTAS
-# ---------------------------------------------------------
-elif menu.startswith("11."):
-    st.title("🎯 Embudo de Ventas B2B")
-    conn = sqlite3.connect(DB_NAME)
-    df_funnel = pd.read_sql("SELECT * FROM embudo_ventas", conn) if "embudo_ventas" in [row[0] for row in sqlite3.connect(DB_NAME).execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()] else pd.DataFrame()
-    conn.close()
-    if not df_funnel.empty:
-        st.dataframe(df_funnel, use_container_width=True)
-    else:
-        st.info("No hay oportunidades registradas en el embudo de ventas.")
-
-# ---------------------------------------------------------
-# 12. COBRANZA, GESTIÓN, EDICIÓN Y ELIMINACIÓN DE FACTURAS
-# ---------------------------------------------------------
-elif menu.startswith("12."):
-    st.title("💰 Departamento de Cobranza - Cuentas por Cobrar, Edición y Anulación")
-    st.write("Visualiza, registra abonos, **edita o elimina facturas** de forma directa.")
-
-    conn = sqlite3.connect(DB_NAME)
-    df_cob = pd.read_sql("SELECT * FROM cobranza", conn)
-    conn.close()
-
-    if not df_cob.empty:
-        tab_cxc1, tab_cxc2, tab_cxc3 = st.tabs(["📋 Listado General y Pagos", "✏️ Editar Factura", "🗑️ Anular / Eliminar Factura"])
-
-        with tab_cxc1:
-            st.dataframe(df_cob, use_container_width=True)
-            csv_cxc = df_cob.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar CxC en Excel (CSV)", csv_cxc, "cxc_frumix.csv", "text/csv")
-            
-            st.markdown("---")
-            st.subheader("💵 Registrar Pago / Abono de Factura")
-            with st.form("form_pago_cxc"):
-                fac_pendientes = df_cob[df_cob["estatus_pago"] != "Pagado"]["nro_factura"].tolist() if not df_cob[df_cob["estatus_pago"] != "Pagado"].empty else []
-                fac_sel = st.selectbox("Factura Pendiente", fac_pendientes)
-                if fac_sel:
-                    row_f = df_cob[df_cob["nro_factura"] == fac_sel].iloc[0]
-                    pendiente = row_f["monto_factura"] - row_f["monto_pagado"]
-                    st.info(f"Pendiente: **${pendiente:,.2f} USD**")
-                    pago_val = st.number_input("Monto a Abonar ($)", min_value=0.01, max_value=float(pendiente), value=float(pendiente))
-                    
-                    if st.form_submit_button("Registrar Abono"):
-                        nuevo_pagado = row_f["monto_pagado"] + pago_val
-                        nuevo_est = "Pagado" if nuevo_pagado >= row_f["monto_factura"] else "Parcial"
-                        
-                        conn = sqlite3.connect(DB_NAME)
-                        cursor = conn.cursor()
-                        cursor.execute("UPDATE cobranza SET monto_pagado = ?, estatus_pago = ? WHERE nro_factura = ?", (nuevo_pagado, nuevo_est, fac_sel))
-                        conn.commit()
-                        conn.close()
-                        st.success("¡Pago registrado con éxito!")
-                        st.rerun()
-
-        with tab_cxc2:
-            st.subheader("✏️ Editar Datos de Factura Existente")
-            fac_ids = df_cob["id"].tolist()
-            sel_fac_id = st.selectbox("Seleccione ID de Factura a Modificar:", fac_ids, key="sel_edit_fac")
-            row_edit_fac = df_cob[df_cob["id"] == sel_fac_id].iloc[0]
-
-            with st.form("form_editar_factura_real"):
-                ed_nro_fac = st.text_input("Nro. de Factura", value=row_edit_fac["nro_factura"])
-                ed_cli_fac = st.text_input("Cliente Matriz", value=row_edit_fac["cliente"])
-                ed_monto_fac = st.number_input("Monto Total de la Factura ($)", min_value=0.0, value=float(row_edit_fac["monto_factura"]))
-                ed_est_fac = st.selectbox("Estatus de Pago", ["Pendiente", "Parcial", "Pagado"], index=["Pendiente", "Parcial", "Pagado"].index(row_edit_fac["estatus_pago"]) if row_edit_fac["estatus_pago"] in ["Pendiente", "Parcial", "Pagado"] else 0)
-
-                if st.form_submit_button("💾 Guardar Cambios en Factura"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        UPDATE cobranza 
-                        SET nro_factura = ?, cliente = ?, monto_factura = ?, estatus_pago = ?
-                        WHERE id = ?
-                    """, (ed_nro_fac.upper(), ed_cli_fac.upper(), ed_monto_fac, ed_est_fac, int(sel_fac_id)))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Factura actualizada con éxito!")
-                    st.rerun()
-
-        with tab_cxc3:
-            st.subheader("🗑️ Eliminar / Anular Factura del Sistema")
-            fac_del_id = st.selectbox("Seleccione ID de Factura a Eliminar:", df_cob["id"].tolist(), key="sel_del_fac")
-            if st.button("🗑️ Confirmar Eliminación de Factura"):
-                conn = sqlite3.connect(DB_NAME)
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM cobranza WHERE id = ?", (int(fac_del_id),))
-                conn.commit()
-                conn.close()
-                st.success("¡Factura eliminada de Cuentas por Cobrar!")
-                st.rerun()
-    else:
-        st.info("No hay registros de cobranza activos.")
-
-# ---------------------------------------------------------
-# 13. LOGÍSTICA Y DESPACHOS
-# ---------------------------------------------------------
-elif menu.startswith("13."):
-    st.title("🚚 Logística y Estatus de Despachos")
-    conn = sqlite3.connect(DB_NAME)
-    df_peds = pd.read_sql("SELECT * FROM pedidos", conn)
-    conn.close()
-    if not df_peds.empty:
-        st.dataframe(df_peds, use_container_width=True)
-    else:
-        st.info("No hay pedidos registrados para logística.")
-
-# ---------------------------------------------------------
-# 14. MATRIZ DINÁMICA DE PRECIOS
-# ---------------------------------------------------------
-elif menu.startswith("14."):
-    st.title("💲 Matriz de Precios - Conversión de Caja a Kilogramo")
-    df_m = get_catalogo_cache()
-    if not df_m.empty:
-        df_m["precio_kg"] = df_m.apply(lambda r: round(r["precio_caja"] / r["empaque_kg"], 2) if r["empaque_kg"] > 0 else 0.0, axis=1)
-        st.dataframe(df_m[["codigo", "descripcion", "maneja_calibre", "clasificacion_calidad", "empaque_kg", "costo_caja", "precio_caja", "precio_kg", "margen_pct"]], use_container_width=True)
-    else:
-        st.info("No hay productos en el catálogo para mostrar la matriz.")
-
-# ---------------------------------------------------------
-# 15. CONTROL DE MERMAS & PÉRDIDAS
-# ---------------------------------------------------------
-elif menu.startswith("15."):
-    st.title("🗑️ Control de Mermas y Pérdidas (Resta Stock)")
-    tab_m1, tab_m2 = st.tabs(["📋 Historial de Mermas", "➕ Registrar Nueva Merma"])
-
-    with tab_m1:
-        conn = sqlite3.connect(DB_NAME)
-        df_mer = pd.read_sql("SELECT * FROM mermas", conn)
-        conn.close()
-        if not df_mer.empty:
-            st.dataframe(df_mer, use_container_width=True)
-            csv_m = df_mer.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Mermas en Excel (CSV)", csv_m, "mermas_frumix.csv", "text/csv")
-        else:
-            st.info("No hay mermas registradas.")
-
-    with tab_m2:
-        df_inv_m = get_inventario_cache()
-        df_inv_stk = df_inv_m[df_inv_m["stock_cajas"] > 0] if not df_inv_m.empty else pd.DataFrame()
-        if not df_inv_stk.empty:
-            with st.form("form_merma"):
-                op_lotes = [f"ID: {r['id']} | Lote: {r['lote']} | {r['producto']} ({r['calibre']}) - Stock: {r['stock_cajas']}" for _, r in df_inv_stk.iterrows()]
-                sel_lote_m = st.selectbox("Seleccionar Lote", op_lotes)
-                id_inv_m = int(sel_lote_m.split("|")[0].replace("ID:", "").strip())
-                row_m = df_inv_stk[df_inv_stk["id"] == id_inv_m].iloc[0]
-
-                cajas_m = st.number_input("Cajas a Dar de Baja", min_value=1.0, max_value=float(row_m["stock_cajas"]), value=2.0)
-                motivo_m = st.text_input("Motivo de la Merma")
-
-                if st.form_submit_button("Confirmar Merma"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("BEGIN TRANSACTION;")
-                    
-                    perdida = cajas_m * row_m["costo_unitario_caja"]
-                    fecha_m_fmt = format_date_str(get_today_vz())
-
-                    cursor.execute("INSERT INTO mermas (lote, producto, calibre, cantidad_perdida, costo_unitario, perdida_monetaria, motivo, fecha_merma) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                                   (row_m["lote"], row_m["producto"], row_m["calibre"], cajas_m, row_m["costo_unitario_caja"], perdida, motivo_m, fecha_m_fmt))
-                    
-                    nuevo_stk = max(0.0, row_m["stock_cajas"] - cajas_m)
-                    cursor.execute("UPDATE inventario SET stock_cajas = ? WHERE id = ?", (nuevo_stk, id_inv_m))
-                    
-                    cursor.execute("INSERT INTO movimientos_inventario (lote, producto, calibre, tipo_movimiento, cantidad, motivo, fecha_movimiento, responsable) VALUES (?, ?, ?, 'SALIDA MERMA', ?, ?, ?, ?)",
-                                   (row_m["lote"], row_m["producto"], row_m["calibre"], cajas_m, f"Merma: {motivo_m}", fecha_m_fmt, st.session_state.rol))
-                    
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Merma registrada y stock descontado!")
-                    st.rerun()
-        else:
-            st.warning("No hay inventario con stock disponible para generar mermas.")
-
-# ---------------------------------------------------------
-# 16. MÓDULO DE DEVOLUCIONES (MERMA O REINGRESO)
-# ---------------------------------------------------------
-elif menu.startswith("16."):
-    st.title("↩️ Módulo de Devoluciones de Clientes (Destino Merma o Reingreso)")
-    st.write("Registra devoluciones indicando si el producto se descarta como pérdida o si regresa a las cámaras de frío.")
-
-    tab_d1, tab_d2 = st.tabs(["📋 Historial de Devoluciones", "➕ Registrar Nueva Devolución"])
-
-    with tab_d1:
-        conn = sqlite3.connect(DB_NAME)
-        df_dev = pd.read_sql("SELECT * FROM devoluciones", conn)
-        conn.close()
-        if not df_dev.empty:
-            st.dataframe(df_dev, use_container_width=True)
-            csv_d = df_dev.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Devoluciones en Excel (CSV)", csv_d, "devoluciones_frumix.csv", "text/csv")
-        else:
-            st.info("No hay devoluciones registradas.")
-
-    with tab_d2:
-        df_cli_d = get_clientes_cache()
-        if not df_cli_d.empty:
-            with st.form("form_devolucion"):
-                mat_dev = st.selectbox("Cliente Matriz", df_cli_d["matriz"].unique().tolist())
-                prod_dev = st.text_input("Producto Devuelto")
-                cal_dev = st.text_input("Calibre (si aplica)", value="N/A")
-                cant_dev = st.number_input("Cantidad de Cajas Devueltas", min_value=1.0, value=5.0)
-                motivo_dev = st.text_input("Motivo de la Devolución")
-                destino_dev = st.selectbox("Destino de la Fruta", ["Enviar a Merma (Pérdida)", "Reingresar a Inventario en Frío (Stock Disponible)"])
-
-                if st.form_submit_button("💾 Procesar Devolución"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    fecha_d_fmt = format_date_str(get_today_vz())
-
-                    cursor.execute("""
-                        INSERT INTO devoluciones (nro_pedido, cliente, sucursal, producto, calibre, cantidad_devuelta, motivo_devolucion, destino_accion, fecha_devolucion)
-                        VALUES ('DEV-MANUAL', ?, 'Principal', ?, ?, ?, ?, ?, ?)
-                    """, (mat_dev, prod_dev.upper(), cal_dev.upper(), cant_dev, motivo_dev, destino_dev, fecha_d_fmt))
-
-                    if "Reingresar" in destino_dev:
-                        cursor.execute("""
-                            INSERT INTO inventario (lote, producto, calibre, stock_cajas, costo_unitario_caja, fecha_ingreso)
-                            VALUES ('LOTE-DEV', ?, ?, ?, 45.0, ?)
-                        """, (prod_dev.upper(), cal_dev.upper(), cant_dev, fecha_d_fmt))
-                    
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Devolución procesada con éxito!")
-                    st.rerun()
-        else:
-            st.warning("Debe registrar clientes antes de procesar devoluciones.")
-
-# ---------------------------------------------------------
-# 17. HISTORIAL COMPLETO DE PEDIDOS, EDICIÓN & REVERSIÓN
-# ---------------------------------------------------------
-elif menu.startswith("17."):
-    st.title("📋 Historial de Pedidos, Edición y Eliminación con Reversión")
-    st.write("Visualiza tus pedidos, edita sus datos generales o elimínalos para que el stock regrese automáticamente a cámaras.")
-
-    conn = sqlite3.connect(DB_NAME)
-    df_peds = pd.read_sql("SELECT * FROM pedidos", conn)
-    conn.close()
-
-    if not df_peds.empty:
-        tab_p_ed1, tab_p_ed2, tab_p_ed3 = st.tabs(["📋 Listado de Pedidos", "✏️ Editar Datos de Pedido", "🗑️ Anular Pedido y Reintegrar Stock"])
-
-        with tab_p_ed1:
-            st.dataframe(df_peds, use_container_width=True)
-            csv_p = df_peds.to_csv(index=False).encode('utf-8')
-            st.download_button("📥 Descargar Pedidos en Excel (CSV)", csv_p, "pedidos_frumix.csv", "text/csv")
-
-        with tab_p_ed2:
-            st.subheader("✏️ Editar Pedido Existente")
-            id_sel_ped_ed = st.selectbox("Seleccione ID de Pedido a Editar:", df_peds["id"].tolist(), key="sel_ed_ped_real")
-            row_p_ed = df_peds[df_peds["id"] == id_sel_ped_ed].iloc[0]
-
-            with st.form("form_editar_pedido_datos"):
-                ed_nro_p = st.text_input("Número de Pedido", value=row_p_ed["nro_pedido"])
-                ed_cli_p = st.text_input("Cliente", value=row_p_ed["cliente"])
-                ed_suc_p = st.text_input("Sucursal", value=row_p_ed["sucursal"])
-                ed_est_p = st.selectbox("Estatus de Despacho", ["Reservado / En Espera", "Despachado", "Cancelado"], index=0)
-
-                if st.form_submit_button("💾 Guardar Cambios del Pedido"):
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("""
-                        UPDATE pedidos 
-                        SET nro_pedido = ?, cliente = ?, sucursal = ?, estatus_despacho = ?
-                        WHERE id = ?
-                    """, (ed_nro_p, ed_cli_p.upper(), ed_suc_p.upper(), ed_est_p, int(id_sel_ped_ed)))
-                    conn.commit()
-                    conn.close()
-                    st.success("¡Pedido actualizado exitosamente!")
-                    st.rerun()
-
-        with tab_p_ed3:
-            st.subheader("🗑️ Cancelar / Eliminar Pedido y Reintegrar Stock")
-            pedido_id_del = st.selectbox("Seleccione ID de Pedido a Anular/Eliminar:", df_peds["id"].tolist(), key="sel_del_ped_real")
-            
-            if st.button("🗑️ Anular Pedido y Devolver Stock a Cámaras"):
-                try:
-                    conn = sqlite3.connect(DB_NAME)
-                    cursor = conn.cursor()
-                    cursor.execute("BEGIN TRANSACTION;")
-
-                    cursor.execute("SELECT nro_pedido, detalle_json FROM pedidos WHERE id = ?", (int(pedido_id_del),))
-                    res_ped = cursor.fetchone()
-                    
-                    if res_ped:
-                        nro_ped_del = res_ped[0]
-                        detalle_json_str = res_ped[1]
-                        
-                        if detalle_json_str:
-                            items_cancelados = json.loads(detalle_json_str)
-                            for item in items_cancelados:
-                                inv_id = item["inventario_id"]
-                                cajas_dev = item["cajas"]
-                                
-                                cursor.execute("SELECT stock_cajas FROM inventario WHERE id = ?", (inv_id,))
-                                row_stk = cursor.fetchone()
-                                
-                                if row_stk:
-                                    nuevo_stock = row_stk[0] + cajas_dev
-                                    cursor.execute("UPDATE inventario SET stock_cajas = ? WHERE id = ?", (nuevo_stock, inv_id))
-                                else:
-                                    cursor.execute("""
-                                        INSERT INTO inventario (lote, producto, calibre, stock_cajas, costo_unitario_caja, fecha_ingreso)
-                                        VALUES (?, ?, ?, ?, ?, ?)
-                                    """, (item["lote"], item["producto"], item["calibre"], cajas_dev, item["costo_unitario"], format_date_str(get_today_vz())))
-
-                                cursor.execute("""
-                                    INSERT INTO movimientos_inventario (lote, producto, calibre, tipo_movimiento, cantidad, motivo, fecha_movimiento, responsable)
-                                    VALUES (?, ?, ?, 'REINGRESO ANULACIÓN', ?, ?, ?, ?)
-                                """, (item["lote"], item["producto"], item["calibre"], cajas_dev, f"Anulación Pedido {nro_ped_del}", format_date_str(get_today_vz()), st.session_state.rol))
-
-                        cursor.execute("DELETE FROM pedidos WHERE id = ?", (int(pedido_id_del),))
-                        conn.commit()
-                        conn.close()
-
-                        registrar_auditoria(st.session_state.usuario, st.session_state.rol, "ANULACIÓN DE PEDIDO", f"Pedido {nro_ped_del} anulado y stock reingresado a cámaras.")
-                        st.success("¡Pedido anulado con éxito y stock devuelto a cámaras!")
-                        st.rerun()
-
-                except Exception as e:
-                    if 'conn' in locals():
-                        conn.rollback()
-                        conn.close()
-                    st.error(f"Error al anular el pedido: {e}")
-    else:
-        st.info("No hay pedidos registrados en el sistema.")
+function doLogin() {
+  const u = document.getElementById("inp-user").value.trim().toLowerCase();
+  const p = document.getElementById("inp-pass").value;
+  if (USERS[u] && USERS[u].pass === p) {
+    SESSION = { username: u, ...USERS[u] };
+    sessionStorage.setItem("frumix_mobile_v2_session", JSON.stringify(SESSION));
+    logAud("Acceso", `Ingreso al sistema desde teléfono (${u}).`);
+    saveDB();
+    showApp();
+  } else {
+    const err = document.getElementById("login-err");
+    err.textContent = "Usuario o contraseña incorrectos.";
+    err.style.display = "block";
+  }
+}
+
+function doLogout() {
+  logAud("Salida", "Cierre de sesión.");
+  saveDB();
+  SESSION = null;
+  sessionStorage.removeItem("frumix_mobile_v2_session");
+  document.getElementById("app-shell").style.display = "none";
+  document.getElementById("login-screen").style.display = "flex";
+}
+
+function resetPhoneData() {
+  if (!confirm("¿Restaurar datos iniciales?")) return;
+  DB = structuredClone(SEED);
+  saveDB();
+  render();
+  toast("Datos restaurados");
+}
+
+function showApp() {
+  document.getElementById("login-screen").style.display = "none";
+  document.getElementById("app-shell").style.display = "block";
+  document.getElementById("session-info").textContent = `${SESSION.name} • ${SESSION.role}`;
+  render();
+}
+
+function openTab(name, btn) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.querySelectorAll(".bnav-btn").forEach(b => b.classList.remove("active"));
+  document.getElementById("tab-" + name).classList.add("active");
+  btn.classList.add("active");
+  if (name === "cotiza") renderQuotePreview();
+}
+
+function getTarifaFactor(t) {
+  if (t === "A") return 0.95;
+  if (t === "C") return 0.97;
+  return 1.00;
+}
+
+function renderQuotePreview() {
+  const cid = Number(document.getElementById("cot-client").value);
+  const lid = Number(document.getElementById("cot-lot").value);
+  const tarifa = document.getElementById("cot-tarifa").value;
+  const qty = Math.max(1, Number(document.getElementById("cot-qty").value || 1));
+  const vigencia = document.getElementById("cot-vigencia").value;
+
+  const c = DB.clients.find(x => x.id === cid) || DB.clients[0];
+  const l = DB.lots.find(x => x.id === lid) || DB.lots[0];
+  const unitVal = Number((l.price * getTarifaFactor(tarifa)).toFixed(2));
+  const totalVal = Number((unitVal * qty).toFixed(2));
+  const cotNum = "COT-2026-" + DB.quoteSeq;
+
+  document.getElementById("quote-preview").innerHTML = `
+    <div class="quote-header">
+      <div class="frumix-logo-box">
+        <div class="frumix-tricolor"><span></span><span></span><span></span></div>
+        <div>
+          <div class="frumix-brand-name">FRUMIX C.A.</div>
+          <div class="frumix-rif">RIF: J-40985632-1 • Importación y Distribución B2B</div>
+        </div>
+      </div>
+      <div class="quote-meta">
+        <div><b>Cotización N°:</b> ${cotNum}</div>
+        <div><b>Fecha Emisión:</b> ${nowStr()}</div>
+        <div><b>${vigencia}</b></div>
+      </div>
+    </div>
+
+    <div class="quote-legend">
+      <b>Leyenda Institucional de Calidad:</b> Fruta importada seleccionada y conservada bajo cadena de frío controlada. Calibres verificados en almacén y sujetos a disponibilidad FIFO.
+    </div>
+
+    <div style="font-size:12px;margin-bottom:10px;">
+      <b>Cliente / Cuenta Clave:</b> ${c.name} &nbsp;|&nbsp; <b>Tarifa:</b> ${tarifa}
+    </div>
+
+    <table>
+      <thead>
+        <tr><th>Lote</th><th>Producto</th><th>Calibre</th><th>Cajas</th><th>Precio Unit. ($)</th><th>Subtotal ($)</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>${l.code}</b></td>
+          <td>${l.product}</td>
+          <td><b>${l.caliber}</b></td>
+          <td>${qty}</td>
+          <td>$${unitVal.toFixed(2)}</td>
+          <td><b>$${totalVal.toFixed(2)}</b></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="quote-footer">
+      <div class="sig-box">
+        <div class="sig-line">Gerencia de Ventas</div>
+        <div>Firma y Aprobación Comercial</div>
+      </div>
+      <div class="frumix-seal">
+        SELLO OFICIAL FRUMIX<br>CALIDAD &amp; DESPACHO B2B
+      </div>
+    </div>
+  `;
+}
+
+function saveQuoteToOrder() {
+  const cid = Number(document.getElementById("cot-client").value);
+  const lid = Number(document.getElementById("cot-lot").value);
+  const tarifa = document.getElementById("cot-tarifa").value;
+  const qty = Number(document.getElementById("cot-qty").value);
+  const c = DB.clients.find(x => x.id === cid);
+  const l = DB.lots.find(x => x.id === lid);
+  if (!c || !l || qty <= 0 || l.boxes < qty) return alert("Verifica cajas y disponibilidad del lote.");
+
+  l.boxes -= qty;
+  const unitVal = Number((l.price * getTarifaFactor(tarifa)).toFixed(2));
+  const totalVal = Number((unitVal * qty).toFixed(2));
+  c.balance += totalVal;
+  const cotNum = "COT-2026-" + DB.quoteSeq;
+  DB.quoteSeq += 1;
+
+  DB.orders.unshift({ id: Date.now(), num: cotNum, client: c.name, product: l.product, caliber: l.caliber, boxes: qty, total: totalVal, saneo: false });
+  DB.accounting.unshift({ date: nowStr().slice(0,10), ref: cotNum, debit: "1103 Cuentas por Cobrar", credit: "4101 Ventas B2B", amount: totalVal });
+  logAud("Cotización Oficial", `Emitida ${cotNum} para ${c.name} (Tarifa ${tarifa}, ${qty} cajas ${l.caliber}, $${totalVal.toFixed(2)}).`);
+  saveDB(); render(); toast("Cotización oficial emitida y guardada");
+}
+
+function render() {
+  const totalSales = DB.orders.reduce((a, b) => a + b.total, 0);
+  const totalBoxes = DB.lots.reduce((a, b) => a + b.boxes, 0);
+  const totalAR = DB.clients.reduce((a, b) => a + b.balance, 0);
+
+  document.getElementById("kpi-box").innerHTML = `
+    <div class="kpi"><div class="kpi-lbl">Ventas</div><div class="kpi-num">$${totalSales.toFixed(2)}</div><div class="kpi-note">${DB.orders.length} pedidos</div></div>
+    <div class="kpi teal"><div class="kpi-lbl">Stock FIFO</div><div class="kpi-num">${totalBoxes}</div><div class="kpi-note">Cajas en cámara</div></div>
+    <div class="kpi amber"><div class="kpi-lbl">Por Cobrar</div><div class="kpi-num">$${totalAR.toFixed(2)}</div><div class="kpi-note">B2B + HORECA</div></div>
+    <div class="kpi red"><div class="kpi-lbl">Mermas</div><div class="kpi-num">$${DB.shrinkageTotal.toFixed(2)}</div><div class="kpi-note">Control continuo</div></div>
+  `;
+
+  document.getElementById("home-orders").innerHTML = DB.orders.map((o, idx) => `
+    <tr>
+      <td><b>${o.num}</b></td>
+      <td>${o.client}</td>
+      <td>${o.caliber}</td>
+      <td>${o.boxes}</td>
+      <td>$${o.total.toFixed(2)}</td>
+      <td>${o.saneo ? '<span class="pill g">Saneado</span>' : '<span class="pill r">Pendiente</span>'}</td>
+      <td>${!o.saneo ? `<button class="btn btn-teal btn-sm" onclick="approveSaneo(${idx})">Saneo</button>` : '<span class="pill b">OK</span>'}</td>
+    </tr>
+  `).join("");
+
+  const clientOpts = DB.clients.map(c => `<option value="${c.id}">${c.name} (${c.caliber})</option>`).join("");
+  document.getElementById("sel-client").innerHTML = clientOpts;
+  document.getElementById("cot-client").innerHTML = clientOpts;
+
+  const lotOpts = DB.lots.filter(l => l.boxes > 0).map(l =>
+    `<option value="${l.id}">${l.code} | ${l.product} ${l.caliber} (${l.boxes} disp. - $${l.price})</option>`
+  ).join("");
+  document.getElementById("sel-lot").innerHTML = lotOpts;
+  document.getElementById("cot-lot").innerHTML = lotOpts;
+  document.getElementById("mer-lot").innerHTML = lotOpts;
+
+  document.getElementById("lots-tbl").innerHTML = DB.lots.map(l => `
+    <tr><td><b>${l.code}</b></td><td>${l.date}</td><td>${l.product}</td><td><b>${l.caliber}</b></td><td>${l.boxes}</td><td>$${l.price}</td></tr>
+  `).join("");
+
+  document.getElementById("cob-client").innerHTML = DB.clients.map(c =>
+    `<option value="${c.id}">${c.name} — Saldo: $${c.balance.toFixed(2)}</option>`
+  ).join("");
+
+  document.getElementById("conta-tbl").innerHTML = DB.accounting.map(a => `
+    <tr><td>${a.date}</td><td><b>${a.ref}</b></td><td>${a.debit}</td><td>${a.credit}</td><td><b>$${a.amount.toFixed(2)}</b></td></tr>
+  `).join("");
+
+  document.getElementById("audit-tbl").innerHTML = DB.audit.slice(0, 20).map(u => `
+    <tr><td>${u.time}</td><td>${u.user}</td><td><b>${u.action}</b></td><td>${u.detail}</td></tr>
+  `).join("");
+
+  renderQuotePreview();
+}
+
+function addOrder() {
+  const cid = Number(document.getElementById("sel-client").value);
+  const lid = Number(document.getElementById("sel-lot").value);
+  const qty = Number(document.getElementById("inp-qty").value);
+  const c = DB.clients.find(x => x.id === cid);
+  const l = DB.lots.find(x => x.id === lid);
+  if (!c || !l || qty <= 0 || l.boxes < qty) return alert("Verifica cantidad y stock disponible.");
+  l.boxes -= qty;
+  const total = qty * l.price;
+  c.balance += total;
+  const num = "PED-2026-" + (100 + DB.orders.length + 5);
+  DB.orders.unshift({ id: Date.now(), num, client: c.name, product: l.product, caliber: l.caliber, boxes: qty, total, saneo: false });
+  DB.accounting.unshift({ date: nowStr().slice(0,10), ref: num, debit: "1103 Cuentas por Cobrar", credit: c.channel === "HORECA" ? "4102 Ventas HORECA" : "4101 Ventas B2B", amount: total });
+  logAud("Pedido", `${num} para ${c.name} (${qty} cajas ${l.caliber}, $${total}).`);
+  saveDB(); render(); toast("Pedido registrado");
+}
+
+function approveSaneo(idx) {
+  DB.orders[idx].saneo = true;
+  logAud("Saneo", `Aprobado saneo previo en ${DB.orders[idx].num}.`);
+  saveDB(); render(); toast("Saneo aprobado");
+}
+
+function addShrinkage() {
+  const lid = Number(document.getElementById("mer-lot").value);
+  const qty = Number(document.getElementById("mer-qty").value);
+  const reason = document.getElementById("mer-reason").value;
+  const l = DB.lots.find(x => x.id === lid);
+  if (!l || qty <= 0 || l.boxes < qty) return alert("Cantidad inválida.");
+  l.boxes -= qty;
+  const loss = qty * l.cost;
+  DB.shrinkageTotal += loss;
+  DB.accounting.unshift({ date: nowStr().slice(0,10), ref: "MER-" + l.code, debit: "5204 Mermas Perecederos", credit: "1105 Inventario Frutas", amount: loss });
+  logAud("Merma", `${qty} cajas de ${l.product} (${l.caliber}) por ${reason} ($${loss}).`);
+  saveDB(); render(); toast("Merma registrada");
+}
+
+function addReturn() {
+  const ord = document.getElementById("ret-ord").value;
+  const qty = Number(document.getElementById("ret-qty").value);
+  const area = document.getElementById("ret-area").value;
+  logAud("Devolución", `Pedido ${ord}: ${qty} cajas imputadas a ${area}. Chofer exonerado.`);
+  saveDB(); render(); toast("Devolución guardada (chofer exonerado)");
+}
+
+function addPayment() {
+  const cid = Number(document.getElementById("cob-client").value);
+  const amt = Number(document.getElementById("cob-amt").value);
+  const c = DB.clients.find(x => x.id === cid);
+  if (!c || amt <= 0) return alert("Monto inválido.");
+  c.balance = Math.max(0, c.balance - amt);
+  DB.accounting.unshift({ date: nowStr().slice(0,10), ref: "COB-" + Math.floor(Math.random()*900+100), debit: "1101 Bancos", credit: "1103 Cuentas por Cobrar", amount: amt });
+  logAud("Cobranza", `Cobro de $${amt.toFixed(2)} aplicado a ${c.name}.`);
+  saveDB(); render(); toast("Cobranza asentada");
+}
+
+if (SESSION) showApp();
+</script>
+</body>
+</html>
